@@ -31,13 +31,20 @@ function AppRoutes() {
     );
   }
   if (!user) {
-    return <AuthPage />;
+    return (
+      <Routes>
+        <Route path="/login" element={<AuthPage />} />
+        <Route path="*" element={<AuthPage />} />
+      </Routes>
+    );
   }
 
   return (
     <Routes>
+      <Route path="/login" element={<Navigate to="/feed" replace />} />
       <Route element={<AppShell />}>
         <Route path="/" element={<FeedPage />} />
+        <Route path="/feed" element={<FeedPage />} />
         <Route path="/share-capture" element={<ShareCapturePage />} />
         <Route path="/pipeline" element={<PipelinePage />} />
         <Route path="/studio" element={<StudioPage />} />
@@ -45,7 +52,7 @@ function AppRoutes() {
         <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/employer" element={<EmployerPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/feed" replace />} />
       </Route>
     </Routes>
   );

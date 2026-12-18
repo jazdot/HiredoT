@@ -125,20 +125,31 @@ def build_typst_source(
         contact.get("location"),
         *(contact.get("links") or []),
     ]
-    contact_line = " | ".join(escape_typst(p) for p in contact_parts if p)
+    contact_line = "  ·  ".join(
+        f"#box[{escape_typst(p)}]" for p in contact_parts if p
+    )
 
     lines = [
-        "#set page(paper: \"us-letter\", margin: (x: 0.65in, y: 0.6in))",
-        "#set text(font: (\"Inter\", \"Liberation Sans\", \"DejaVu Sans\"), size: 10pt, fill: rgb(\"#18181B\"))",
+        "#set page(paper: \"us-letter\", margin: (x: 0.6in, y: 0.55in))",
+        "#set text(font: (\"Inter\", \"Libertinus Serif\"), size: 9.75pt, fill: rgb(\"#18181B\"))",
         "#set par(leading: 0.55em, justify: false)",
+        "#show heading.where(level: 2): it => block(above: 10pt, below: 5pt, width: 100%, [",
+        "  #text(size: 10pt, weight: \"bold\", tracking: 0.04em, upper(it.body))",
+        "  #v(-6pt)",
+        "  #line(length: 100%, stroke: 0.5pt + rgb(\"#E2DDD2\"))",
+        "])",
         "",
-        f"= {escape_typst(full_name)}",
+        f"#text(size: 18pt, weight: \"bold\")[{escape_typst(full_name)}]",
     ]
     if content.get("headline"):
-        lines.append(f"#text(size: 10.5pt, weight: \"medium\", fill: rgb(\"#57534E\"))[{escape_typst(content['headline'])}]")
+        lines.append(
+            f"#v(-4pt)\n#text(size: 10.5pt, weight: \"medium\", fill: rgb(\"#57534E\"))[{escape_typst(content['headline'])}]"
+        )
     if contact_line:
-        lines.append(f"#v(2pt)\n#text(size: 9pt, fill: rgb(\"#57534E\"))[{contact_line}]")
-    lines.append("#line(length: 100%, stroke: 0.6pt + rgb(\"#CBC4B6\"))")
+        lines.append(
+            f"#v(2pt)\n#text(size: 8.5pt, fill: rgb(\"#57534E\"))[{contact_line}]"
+        )
+    lines.append("#v(2pt)\n#line(length: 100%, stroke: 0.8pt + rgb(\"#CBC4B6\"))")
 
     if content.get("summary"):
         lines.extend(["", "== Summary", escape_typst(content["summary"])])
@@ -149,7 +160,7 @@ def build_typst_source(
         for exp in exps:
             loc = f" — {escape_typst(exp['location'])}" if exp.get("location") else ""
             lines.append(
-                f"#v(4pt)\n*{escape_typst(exp.get('role', ''))}* | {escape_typst(exp.get('company', ''))}{loc} #h(1fr) #text(size: 9pt, fill: rgb(\"#57534E\"))[{escape_typst(exp.get('dates', ''))}]"
+                f"#v(3pt)\n*{escape_typst(exp.get('role', ''))}* | {escape_typst(exp.get('company', ''))}{loc} #h(1fr) #text(size: 8.8pt, fill: rgb(\"#57534E\"))[{escape_typst(exp.get('dates', ''))}]"
             )
             for bullet in exp.get("bullets") or []:
                 lines.append(f"- {escape_typst(bullet)}")
@@ -162,9 +173,8 @@ def build_typst_source(
     if projs:
         lines.extend(["", "== Projects"])
         for p in projs:
-            lines.append(f"*{escape_typst(p.get('name', ''))}*")
-            if p.get("description"):
-                lines.append(escape_typst(p["description"]))
+            desc = f" — {escape_typst(p['description'])}" if p.get("description") else ""
+            lines.append(f"*{escape_typst(p.get('name', ''))}*{desc}")
             for b in p.get("bullets") or []:
                 lines.append(f"- {escape_typst(b)}")
 
@@ -307,7 +317,6 @@ async def tailor_and_verify_resume(
             )
         selected_content = selected_obj.model_dump()
 
-    # MANDATORY HARD VERIFICATION GATE via ats-bridge (vendor/career-ops)
     verify_res = await bridge.verify_cv(selected_content, master_dict)
     passed = bool(verify_res.get("passed"))
 

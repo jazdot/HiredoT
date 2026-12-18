@@ -3,8 +3,8 @@
   "name": "HiredoT — Hired On Time",
   "version": "0.1.0",
   "description": "1-click raw job capture and human-in-the-loop autofill (strictly stops before Submit).",
-  "permissions": ["activeTab", "storage", "scripting", "sidePanel"],
-  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],
+  "permissions": ["activeTab", "tabs", "storage", "scripting", "sidePanel"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "http://*/*", "https://*/*"],
   "icons": {
     "32": "icons/icon32.png",
     "64": "icons/icon64.png",

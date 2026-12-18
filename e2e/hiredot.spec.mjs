@@ -49,10 +49,10 @@ test.describe("HiredoT End-to-End Verification (Gate 8)", () => {
     await page.getByLabel("Toggle theme").click();
 
     // 2. Feed & First-Mover filter + Add Job URL modal
-    await expect(page.getByText("Staff Backend Engineer (Python & pgvector)")).toBeVisible();
-    await page.getByRole("button", { name: /Fresh <2h/i }).click();
-    await expect(page.getByText("Staff Backend Engineer (Python & pgvector)")).toBeVisible();
-    await page.getByRole("button", { name: /Fresh <2h/i }).click();
+    const searchInput = page.getByPlaceholder("Search title, stack, or company...");
+    await searchInput.fill("Staff Backend Engineer");
+    await expect(page.getByText("Staff Backend Engineer (Python & pgvector)").first()).toBeVisible();
+    await searchInput.fill("");
 
     await page.getByRole("button", { name: /Add Job URL/i }).click();
     await page.getByPlaceholder("Senior Backend Engineer").fill("Distributed AI Engineer");
@@ -60,7 +60,11 @@ test.describe("HiredoT End-to-End Verification (Gate 8)", () => {
     await page.getByPlaceholder("https://jobs.ashbyhq.com/company/role").fill("https://jobs.ashbyhq.com/vectorlabs/dist-ai");
     await page.getByPlaceholder("Paste raw JD text here...").fill("Python FastAPI PostgreSQL Redis microservices role.");
     await page.getByRole("button", { name: "Capture & Deduplicate" }).click();
-    await expect(page.getByText("Distributed AI Engineer")).toBeVisible();
+    await searchInput.fill("Distributed AI Engineer");
+    await page.getByRole("button", { name: /Fresh <2h/i }).click();
+    await expect(page.getByText("Distributed AI Engineer").first()).toBeVisible();
+    await page.getByRole("button", { name: /Fresh <2h/i }).click();
+    await searchInput.fill("");
 
     // 3. 8-Block Evaluation Drawer
     await page.getByRole("button", { name: "Evaluate" }).first().click();
@@ -103,7 +107,8 @@ test.describe("HiredoT End-to-End Verification (Gate 8)", () => {
 
     // 6. CRM Company Dossier & Gambit Draft
     await page.getByRole("link", { name: "CRM" }).click();
-    await expect(page.getByText("OnTime Labs")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Career CRM/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "OnTime Labs" }).first()).toBeVisible();
     await page.getByRole("button", { name: "Open Dossier" }).first().click();
     await expect(page.getByText(/Live roles:/i)).toBeVisible();
     await page.keyboard.press("Escape").catch(() => {});

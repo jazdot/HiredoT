@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBridgeServer } from "./server.mjs";
+import { createBridgeServer, handleLiveness } from "./server.mjs";
 
 test("ats-bridge health, url-key, verify-cv pass/block, and verify-story", async () => {
   const server = await createBridgeServer();
@@ -108,6 +108,55 @@ test("ats-bridge health, url-key, verify-cv pass/block, and verify-story", async
       }),
     }).then((r) => r.json());
     assert.ok(["profile_verified", "derived_unverified"].includes(story.provenance));
+  } finally {
+    server.close();
+  }
+});
+
+
+test("ats-bridge SSRF guard rejects private IPs, file://, metadata, and private redirects", async () => {
+  const server = await createBridgeServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const vectors = [
+      "http://127.0.0.1:8000/health/live",
+      "http://localhost:8091/scan",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://10.120.12.12:8088",
+      "http://[::1]/",
+      "file:///etc/passwd",
+    ];
+    for (const v of vectors) {
+      const res = await fetch(`${base}/liveness`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: v }),
+      }).then((r) => r.json());
+      assert.equal(res.result, "invalid", `Expected invalid for ${v}, got ${JSON.stringify(res)}`);
+
+      const scanRes = await fetch(`${base}/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Evil", careers_url: v }),
+      }).then((r) => r.json());
+      assert.match(scanRes.error || "", /SSRF guard blocked/i, `Scan must block ${v}`);
+    }
+
+    // Redirect hop pointing to private metadata IP must be blocked
+    const redirectVerdict = await handleLiveness(
+      { url: "https://example.com/job/123" },
+      {
+        fetchImpl: async () =>
+          new Response("", {
+            status: 302,
+            headers: { location: "http://169.254.169.254/latest/meta-data/" },
+          }),
+      }
+    );
+    assert.equal(redirectVerdict.result, "invalid");
+    assert.equal(redirectVerdict.code, "ssrf_redirect_blocked");
   } finally {
     server.close();
   }

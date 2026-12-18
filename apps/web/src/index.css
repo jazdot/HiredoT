@@ -14,6 +14,18 @@
     font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
     letter-spacing: -0.015em;
   }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--accent-gold);
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent-gold);
+    outline-offset: 1px;
+  }
 }
 
 .tabular-nums {

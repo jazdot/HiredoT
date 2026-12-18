@@ -234,6 +234,10 @@ export const api = {
     rawRequest<InboundEmailLogDTO>("/api/v1/email-sync/inbound", { method: "POST", body: JSON.stringify(body) }),
   confirmEmailLog: (id: string) =>
     rawRequest<InboundEmailLogDTO>(`/api/v1/email-sync/logs/${id}/confirm`, { method: "POST" }),
+  getImapConfig: () => rawRequest<{ enabled: boolean; imap_host: string | null; imap_port: number; imap_username: string | null; mailbox_folder: string; has_password: boolean; last_synced_at: string | null }>("/api/v1/email-sync/imap-config"),
+  upsertImapConfig: (body: { imap_host: string; imap_port: number; imap_username: string; imap_password?: string; mailbox_folder: string; enabled: boolean }) =>
+    rawRequest<{ status: string; enabled: boolean }>("/api/v1/email-sync/imap-config", { method: "PUT", body: JSON.stringify(body) }),
+  syncImapNow: () => rawRequest<{ processed: number }>("/api/v1/email-sync/imap-sync", { method: "POST" }),
   undoEmailLog: (id: string) =>
     rawRequest<InboundEmailLogDTO>(`/api/v1/email-sync/logs/${id}/undo`, { method: "POST" }),
 
@@ -244,6 +248,8 @@ export const api = {
   postEmployerJob: (body: Record<string, unknown>) =>
     rawRequest<CanonicalJobDTO>("/api/v1/employer/jobs", { method: "POST", body: JSON.stringify(body) }),
   listEmployerJobs: () => rawRequest<CanonicalJobDTO[]>("/api/v1/employer/jobs"),
+  syncEmployerAts: (careersUrl: string) =>
+    rawRequest<{ provider: string | null; imported: number; error: string | null }>(`/api/v1/employer/ats-sync?careers_url=${encodeURIComponent(careersUrl)}`, { method: "POST" }),
 
   // Export/Import
   importZip: (file: File) => {

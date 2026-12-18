@@ -24,6 +24,7 @@ from app.schemas.jobs import (
     JobCaptureResponse,
     JobFeedResponse,
     JobSourceOut,
+    AtsScanTriggerRequest,
     JobSpyTriggerRequest,
     SavedSearchCreate,
     SavedSearchOut,
@@ -99,8 +100,11 @@ def serialize_job(
     if job.is_employer_direct or comp.on_time_sla_badge:
         pills.append("Verified On-Time" if comp.on_time_sla_badge else "Direct Employer")
     elif flags.get("has_direct_ats"):
-        prov = (flags.get("ats_provider") or comp.ats_provider or "ATS").title()
-        pills.append(f"Direct ATS ({prov})")
+        raw_prov = (flags.get("ats_provider") or comp.ats_provider or "").strip()
+        if raw_prov and raw_prov.lower() not in ("ats", "ats_direct", "direct"):
+            pills.append(f"Direct ATS ({raw_prov.title()})")
+        else:
+            pills.append("Direct ATS")
     if job.repost_count_90d > 0:
         pills.append(f"Reposted {job.repost_count_90d}x in 90d")
     if med_hours is not None:
@@ -293,6 +297,88 @@ async def list_ingestion_runs(
         )
     ).scalars().all()
     return [IngestionRunOut.model_validate(r) for r in rows]
+
+
+
+@router.post("/ingest/ats")
+async def trigger_ats_scan(
+    payload: AtsScanTriggerRequest,
+    _user: User = Depends(require_scopes("jobs:write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.ingestion.ats_bridge_client import AtsBridgeClient
+    now = datetime.now(UTC)
+    run = IngestionRun(
+        source_type="ats_direct_scan",
+        query_params_json={"companies": [c.model_dump() for c in payload.companies]},
+        started_at=now,
+        status="running",
+    )
+    db.add(run)
+    await db.flush()
+
+    bridge = AtsBridgeClient()
+    found = 0
+    new_count = 0
+    deduped = 0
+    errors: list[str] = []
+
+    for comp in payload.companies:
+        try:
+            scan_res = await bridge.scan_company(
+                name=comp.name,
+                careers_url=comp.careers_url,
+                provider=comp.provider,
+                board_token=comp.board_token,
+                limit=comp.limit,
+            )
+            if scan_res.get("error"):
+                errors.append(f"{comp.name}: {scan_res['error']}")
+                continue
+            for j in scan_res.get("jobs", []):
+                url = j.get("url") or j.get("raw_url") or ""
+                title = j.get("title") or ""
+                if not url or not title:
+                    continue
+                found += 1
+                res = await upsert_canonical_job(
+                    db,
+                    IncomingJobPayload(
+                        title=title,
+                        company_name=j.get("company") or comp.name,
+                        source_url=url,
+                        source_type="ats_direct",
+                        description_raw=j.get("description") or title,
+                        location_raw=j.get("location") or None,
+                        work_mode=j.get("workplace_type") or "onsite",
+                        external_id=j.get("external_id"),
+                        ats_provider=scan_res.get("provider") or comp.provider,
+                    ),
+                    bridge=bridge,
+                )
+                if res.created:
+                    new_count += 1
+                elif res.deduped:
+                    deduped += 1
+        except Exception as exc:
+            errors.append(f"{comp.name}: {exc}")
+
+    run.finished_at = datetime.now(UTC)
+    run.jobs_found = found
+    run.jobs_new = new_count
+    run.jobs_deduped = deduped
+    run.errors_json = errors
+    run.status = "completed_with_errors" if errors else "completed"
+    await db.commit()
+    alerts = await dispatch_first_mover_alerts(db)
+    return {
+        "run_id": str(run.id),
+        "jobs_found": found,
+        "jobs_new": new_count,
+        "jobs_deduped": deduped,
+        "errors": errors,
+        "alerts_dispatched": alerts,
+    }
 
 
 @router.post("/ingest/jobspy")

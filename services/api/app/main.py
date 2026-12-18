@@ -1,5 +1,6 @@
 """HiredoT FastAPI application entrypoint."""
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,8 +12,16 @@ from app.mcp import server as mcp_server
 from app.routers import ai_settings, analytics, applications, auth, crm, email_sync, employer, evaluations, export, health, jobs, profile, resumes
 
 
+logger = logging.getLogger("hiredot.security")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings = get_settings()
+    if settings.jwt_secret_key.startswith(("dev-", "prod-change-me")) or len(settings.jwt_secret_key) < 32:
+        logger.warning("SECURITY WARNING: JWT_SECRET_KEY uses a placeholder/weak value; rotate before production exposure.")
+    if not settings.fernet_encryption_key.strip():
+        logger.warning("SECURITY WARNING: FERNET_ENCRYPTION_KEY is empty; set a 32-byte urlsafe Fernet key.")
     yield
     await close_redis()
     await reset_engine()

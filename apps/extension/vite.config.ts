@@ -15,7 +15,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: path.resolve(__dirname, "popup.html"),
-        content: path.resolve(__dirname, "src/content.ts"),
         background: path.resolve(__dirname, "src/background.ts"),
       },
       output: {

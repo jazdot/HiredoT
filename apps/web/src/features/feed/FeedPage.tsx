@@ -209,7 +209,7 @@ export function FeedPage() {
                       <span
                         className={`px-2 py-0.5 rounded text-xs font-mono font-semibold tabular-nums ${
                           job.user_eval_score >= 4.0
-                            ? "bg-goldSoft text-gold border border-gold/40"
+                            ? "bg-goldSoft text-[#7A5714] dark:text-gold border border-gold/40"
                             : "bg-subtle text-inkPrimary"
                         }`}
                       >
@@ -219,8 +219,12 @@ export function FeedPage() {
                   </div>
                   <p className="text-xs text-inkSecondary">
                     <span className="font-medium text-inkPrimary">{job.company.name}</span> ·{" "}
-                    {job.location_raw || job.location_country || "Location Flexible"} ·{" "}
-                    <span className="capitalize">{job.work_mode}</span>
+                    {job.location_raw || job.location_country || "Location Flexible"}
+                    {!((job.location_raw || "").toLowerCase().includes(job.work_mode.toLowerCase())) && (
+                      <>
+                        {" "}· <span className="capitalize">{job.work_mode}</span>
+                      </>
+                    )}
                     {job.salary_min || job.salary_max ? (
                       <span className="font-mono tabular-nums">
                         {" "}

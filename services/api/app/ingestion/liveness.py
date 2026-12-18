@@ -128,7 +128,7 @@ async def dispatch_first_mover_alerts(db: AsyncSession) -> int:
                 Notification(
                     user_id=search.user_id,
                     kind="first_mover_alert",
-                    title=f"{len(matched)} fresh <2h job(s) match {search.name}",
+                    title=f"{len(matched)} fresh <2h {"job" if len(matched) == 1 else "jobs"} match {search.name}",
                     body=", ".join(j.title for j in matched[:3]),
                     payload_json={
                         "saved_search_id": str(search.id),

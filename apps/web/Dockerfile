@@ -10,3 +10,6 @@ RUN npm run build
 FROM caddy:2-alpine
 COPY --from=builder /app/apps/web/dist /srv
 COPY infra/Caddyfile /etc/caddy/Caddyfile
+COPY infra/caddy-entrypoint.sh /usr/local/bin/caddy-entrypoint.sh
+RUN chmod +x /usr/local/bin/caddy-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/caddy-entrypoint.sh"]

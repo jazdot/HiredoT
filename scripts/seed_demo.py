@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+import os
 import sys
 
 API_DIR = Path(__file__).resolve().parents[1] / "services" / "api"
@@ -336,4 +337,7 @@ async def seed() -> None:
 
 
 if __name__ == "__main__":
+    if os.environ.get("ALLOW_DEMO_SEED", "false").lower() != "true":
+        print("Refusing to seed demo data: set ALLOW_DEMO_SEED=true to proceed.")
+        raise SystemExit(1)
     asyncio.run(seed())

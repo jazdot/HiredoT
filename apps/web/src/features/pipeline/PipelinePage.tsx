@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, ExternalLink, KanbanSquare, List, MessageSquare, X } from "lucide-react";
+import { Clock, ExternalLink, KanbanSquare, List, MessageSquare, RotateCcw, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { ApplicationDTO, ApplicationStage } from "../../api/types";
 import {
@@ -30,6 +30,7 @@ export function PipelinePage() {
   const [selectedApp, setSelectedApp] = useState<ApplicationDTO | null>(null);
   const [notesDraft, setNotesDraft] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
+  const [undoToast, setUndoToast] = useState<{ id: string; title: string; fromStage: ApplicationStage; toStage: ApplicationStage } | null>(null);
 
   const { data: apps = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ["applications"],
@@ -43,12 +44,16 @@ export function PipelinePage() {
   });
 
   const moveMut = useMutation({
-    mutationFn: ({ id, stage, notes_md }: { id: string; stage?: ApplicationStage; notes_md?: string }) =>
+    mutationFn: ({ id, stage, notes_md }: { id: string; stage?: ApplicationStage; notes_md?: string; skipUndo?: boolean }) =>
       api.updateApplication(id, { stage, notes_md }),
-    onMutate: async ({ id, stage }) => {
+    onMutate: async ({ id, stage, skipUndo }) => {
       if (!stage) return;
       await qc.cancelQueries({ queryKey: ["applications"] });
       const prev = qc.getQueryData<ApplicationDTO[]>(["applications"]);
+      const current = (prev || []).find((a) => a.id === id);
+      if (!skipUndo && current && current.stage !== stage) {
+        setUndoToast({ id, title: current.job_title || "Application", fromStage: current.stage, toStage: stage });
+      }
       qc.setQueryData<ApplicationDTO[]>(["applications"], (old) =>
         (old || []).map((a) => (a.id === id ? { ...a, stage } : a))
       );
@@ -259,6 +264,29 @@ export function PipelinePage() {
             </tbody>
           </table>
         </Card>
+      )}
+
+      {undoToast && (
+        <div className="fixed bottom-20 lg:bottom-5 left-1/2 -translate-x-1/2 z-50">
+          <Card className="px-4 py-2.5 flex items-center gap-3 border-gold/50 shadow-lg text-xs">
+            <span>
+              Moved <strong>{undoToast.title}</strong> to <strong className="capitalize">{undoToast.toStage}</strong>
+            </span>
+            <Button
+              size="sm"
+              variant="gold"
+              onClick={() => {
+                moveMut.mutate({ id: undoToast.id, stage: undoToast.fromStage, skipUndo: true });
+                setUndoToast(null);
+              }}
+            >
+              <RotateCcw className="w-3 h-3" /> Undo
+            </Button>
+            <button type="button" onClick={() => setUndoToast(null)} aria-label="Dismiss undo">
+              <X className="w-3.5 h-3.5 text-inkSecondary" />
+            </button>
+          </Card>
+        </div>
       )}
 
       {selectedApp && (

@@ -1,5 +1,13 @@
-{$SITE_ADDRESS::80} {
+(hiredot_routes) {
   encode zstd gzip
+
+  header {
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; frame-ancestors 'none';"
+  }
 
   handle /api/* {
     reverse_proxy api:8000
@@ -18,4 +26,9 @@
     try_files {path} /index.html
     file_server
   }
+}
+
+{$SITE_ADDRESS::80} {
+  {$TLS_DIRECTIVE:}
+  import hiredot_routes
 }

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { AlertOctagon, CheckCircle2, Download, FileCode2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { api } from "../../api/client";
+import { PdfPreviewCanvas } from "../../components/PdfPreviewCanvas";
 import type { CandidateProfileDTO, ExperienceItemDTO, TailoredResumeDTO } from "../../api/types";
 import {
   Button,
@@ -436,6 +437,21 @@ export function StudioPage() {
                   </a>
                 )}
               </Card>
+
+              {/* Live Typst PDF Preview */}
+              {activeResume.fact_check_passed && (
+                <Card className="p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-inkPrimary">
+                      Live Typst ATS PDF Preview
+                    </h3>
+                    <span className="text-[11px] font-mono tabular-nums text-statusLive">
+                      pypdf parse: {activeResume.ats_parse_score}%
+                    </span>
+                  </div>
+                  <PdfPreviewCanvas pdfUrl={`/api/v1/resumes/${activeResume.id}/pdf`} />
+                </Card>
+              )}
 
               {/* Split-Pane Red/Green Diff Viewer */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

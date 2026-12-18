@@ -48,6 +48,7 @@ export function AppShell() {
   const [addJobOpen, setAddJobOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
 
   const { data: notifications = [] } = useQuery({
     queryKey: ["notifications"],
@@ -121,24 +122,40 @@ export function AppShell() {
 
         <nav className="flex-1 p-2 space-y-1">
           {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink
+            <div
               key={to}
-              to={to}
-              end={to === "/"}
-              title={collapsed ? label : undefined}
-              className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors",
-                  isActive
-                    ? "bg-subtle text-inkPrimary border-l-2 border-gold"
-                    : "text-inkSecondary hover:bg-subtle/70 hover:text-inkPrimary",
-                  collapsed && "justify-center px-0"
-                )
-              }
+              className="relative"
+              onMouseEnter={() => collapsed && setHoveredNav(to)}
+              onMouseLeave={() => setHoveredNav(null)}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              {!collapsed && <span>{label}</span>}
-            </NavLink>
+              <NavLink
+                to={to}
+                end={to === "/"}
+                onClick={() => setHoveredNav(null)}
+                className={({ isActive }) => {
+                  const feedAlias = to === "/" && location.pathname === "/feed";
+                  const active = isActive || feedAlias;
+                  return cn(
+                    "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors",
+                    active
+                      ? "bg-subtle text-inkPrimary border-l-2 border-gold"
+                      : "text-inkSecondary hover:bg-subtle/70 hover:text-inkPrimary",
+                    collapsed && "justify-center px-0"
+                  );
+                }}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {!collapsed && <span>{label}</span>}
+              </NavLink>
+              {collapsed && hoveredNav === to && (
+                <div
+                  role="tooltip"
+                  className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1 rounded bg-[#18181B] text-[#F4F1EA] dark:bg-[#F4F1EA] dark:text-[#18181B] text-xs font-medium whitespace-nowrap shadow-md z-50 pointer-events-none"
+                >
+                  {label}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
 

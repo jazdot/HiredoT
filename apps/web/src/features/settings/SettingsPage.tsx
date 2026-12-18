@@ -26,10 +26,15 @@ export function SettingsPage() {
   const [emBody, setEmBody] = useState("");
 
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [imapHost, setImapHost] = useState("imap.gmail.com");
+  const [imapUser, setImapUser] = useState("");
+  const [imapPass, setImapPass] = useState("");
+  const [imapMsg, setImapMsg] = useState<string | null>(null);
 
   const { data: aiConfigs = [] } = useQuery({ queryKey: ["ai-configs"], queryFn: api.listAiConfigs });
   const { data: apiKeys = [] } = useQuery({ queryKey: ["api-keys"], queryFn: api.listApiKeys });
   const { data: emailLogs = [] } = useQuery({ queryKey: ["email-logs"], queryFn: api.listEmailLogs });
+  const { data: imapCfg } = useQuery({ queryKey: ["imap-config"], queryFn: api.getImapConfig });
 
   const saveAiMut = useMutation({
     mutationFn: () =>
@@ -79,6 +84,23 @@ export function SettingsPage() {
       qc.invalidateQueries({ queryKey: ["email-logs"] });
       qc.invalidateQueries({ queryKey: ["applications"] });
       qc.invalidateQueries({ queryKey: ["notifications"] });
+    },
+  });
+
+  const saveImapMut = useMutation({
+    mutationFn: () =>
+      api.upsertImapConfig({
+        imap_host: imapHost,
+        imap_port: 993,
+        imap_username: imapUser,
+        imap_password: imapPass || undefined,
+        mailbox_folder: "INBOX",
+        enabled: true,
+      }),
+    onSuccess: () => {
+      setImapPass("");
+      setImapMsg("Read-only IMAP config encrypted & saved.");
+      qc.invalidateQueries({ queryKey: ["imap-config"] });
     },
   });
 
@@ -269,6 +291,47 @@ export function SettingsPage() {
               </div>
             ))}
           </div>
+        </Card>
+
+        {/* Optional Read-Only IMAP */}
+        <Card className="p-4 space-y-3">
+          <h2 className="text-sm font-bold text-inkPrimary">Optional Read-Only IMAP Sync</h2>
+          <p className="text-xs text-inkSecondary">
+            Connect an app password for read-only stage scanning (HiredoT never sends employer emails).
+            {imapCfg?.enabled ? ` Currently enabled for ${imapCfg.imap_username}.` : ""}
+          </p>
+          <form
+            className="space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveImapMut.mutate();
+            }}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={imapHost}
+                onChange={(e) => setImapHost(e.target.value)}
+                placeholder="imap.gmail.com"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+              />
+              <input
+                required
+                value={imapUser}
+                onChange={(e) => setImapUser(e.target.value)}
+                placeholder="you@gmail.com"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+              />
+            </div>
+            <input
+              type="password"
+              value={imapPass}
+              onChange={(e) => setImapPass(e.target.value)}
+              placeholder="App Password (Fernet encrypted)"
+              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+            />
+            <Button type="submit" size="sm" variant="secondary">Save IMAP Config</Button>
+          </form>
+          {imapMsg && <p className="text-xs text-statusLive">{imapMsg}</p>}
         </Card>
 
         {/* Export / Import */}

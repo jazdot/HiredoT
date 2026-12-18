@@ -1,7 +1,8 @@
 /**
  * HiredoT ATS Bridge (Node 22+ ESM)
  * Directly wraps vendor/career-ops modules for ATS scanning, URL canonicalization,
- * liveness verification, deterministic CV fact/structure/title gates, and story provenance.
+ * liveness verification (with multi-hop SSRF defense), deterministic CV fact/structure/title gates,
+ * and story provenance verification.
  */
 import http from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +19,10 @@ import {
   postingKey,
 } from "../../vendor/career-ops/url-key.mjs";
 import { checkLivenessViaApi } from "../../vendor/career-ops/liveness-api.mjs";
-import { rejectPrivateOrInvalid } from "../../vendor/career-ops/liveness-browser.mjs";
+import {
+  rejectPrivateOrInvalid,
+  validateUrlSecurity,
+} from "../../vendor/career-ops/liveness-browser.mjs";
 import { verifyFacts } from "../../vendor/career-ops/verify-cv-facts.mjs";
 import { verifyStructure } from "../../vendor/career-ops/verify-cv-structure.mjs";
 import {
@@ -37,6 +41,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROVIDERS_DIR = path.resolve(__dirname, "../../vendor/career-ops/providers");
 const PORT = Number(process.env.ATS_BRIDGE_PORT || 8091);
 const HOST = process.env.ATS_BRIDGE_HOST || "127.0.0.1";
+const MAX_REDIRECT_HOPS = 5;
 
 let providersPromise = null;
 function getProviders() {
@@ -69,6 +74,29 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf-8"));
 }
 
+/**
+ * Two-layer SSRF guard: literal IP/protocol/hostname check + DNS resolution IP check.
+ * Returns null if safe, otherwise { code, reason }.
+ */
+export async function assertSafePublicUrl(urlString) {
+  const privateErr = rejectPrivateOrInvalid(urlString);
+  if (privateErr) {
+    return {
+      code: privateErr.code || "private_or_invalid_url",
+      reason: privateErr.reason || "Blocked private or invalid URL",
+    };
+  }
+  try {
+    await validateUrlSecurity(urlString);
+    return null;
+  } catch (err) {
+    return {
+      code: err?.livenessCode || "ssrf_dns_blocked",
+      reason: err?.message || "Blocked private DNS resolution",
+    };
+  }
+}
+
 async function handleUrlKey(body) {
   if (Array.isArray(body.urls)) {
     return {
@@ -98,9 +126,24 @@ async function handleScan(body) {
   const results = [];
 
   for (const rawEntry of entries) {
+    const targetUrl = String(rawEntry.careers_url || rawEntry.url || rawEntry.api || "");
+    if (targetUrl) {
+      const ssrfErr = await assertSafePublicUrl(targetUrl);
+      if (ssrfErr) {
+        results.push({
+          company: rawEntry.name || "Unknown",
+          provider: null,
+          jobs: [],
+          error: `SSRF guard blocked scan URL: ${ssrfErr.reason}`,
+        });
+        continue;
+      }
+    }
+
     const entry = {
       name: rawEntry.name || "Unknown",
       careers_url: rawEntry.careers_url || rawEntry.url || "",
+      api: rawEntry.api || undefined,
       provider: rawEntry.provider || undefined,
       board_token: rawEntry.board_token || undefined,
       token: rawEntry.board_token || rawEntry.token || undefined,
@@ -156,13 +199,59 @@ const CLOSED_PHRASES = [
   "role has been closed",
 ];
 
-async function handleLiveness(body) {
+async function safeFetchWithRedirectGuard(initialUrl, fetchImpl = fetch) {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const ssrfErr = await assertSafePublicUrl(currentUrl);
+    if (ssrfErr) {
+      return {
+        blocked: true,
+        result: "invalid",
+        code: hop > 0 ? "ssrf_redirect_blocked" : ssrfErr.code,
+        reason: ssrfErr.reason,
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let resp;
+    try {
+      resp = await fetchImpl(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { "User-Agent": "HiredoT-Liveness/1.0 (+https://hiredot.app)" },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get("location");
+      if (!loc) {
+        return { blocked: false, resp, finalUrl: currentUrl };
+      }
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+
+    return { blocked: false, resp, finalUrl: currentUrl };
+  }
+  return {
+    blocked: true,
+    result: "invalid",
+    code: "too_many_redirects",
+    reason: "Exceeded maximum redirect hops",
+  };
+}
+
+export async function handleLiveness(body, { fetchImpl = fetch } = {}) {
   const url = String(body.url || "");
   if (!url) return { result: "invalid", code: "missing_url", reason: "No URL provided" };
 
-  const privateErr = rejectPrivateOrInvalid(url);
-  if (privateErr) {
-    return { result: "invalid", code: "private_or_invalid_url", reason: String(privateErr) };
+  const initialGuard = await assertSafePublicUrl(url);
+  if (initialGuard) {
+    return { result: "invalid", code: initialGuard.code, reason: initialGuard.reason };
   }
 
   try {
@@ -170,21 +259,16 @@ async function handleLiveness(body) {
     if (apiVerdict && apiVerdict.result !== "inconclusive") {
       return apiVerdict;
     }
-  } catch (err) {
-    // Fall through to safe direct HTTP check
+  } catch {
+    // Fall through to safe manual-redirect HTTP check
   }
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    const resp = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: { "User-Agent": "HiredoT-Liveness/1.0 (+https://hiredot.app)" },
-    });
-    clearTimeout(timer);
-
+    const outcome = await safeFetchWithRedirectGuard(url, fetchImpl);
+    if (outcome.blocked) {
+      return { result: outcome.result, code: outcome.code, reason: outcome.reason };
+    }
+    const { resp } = outcome;
     if (resp.status === 404 || resp.status === 410) {
       return { result: "expired", code: `http_${resp.status}`, reason: `HTTP ${resp.status} returned` };
     }

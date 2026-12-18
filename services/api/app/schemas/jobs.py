@@ -139,3 +139,15 @@ class JobSpyTriggerRequest(BaseModel):
     results_wanted: int = Field(default=15, ge=1, le=50)
     hours_old: int = Field(default=48, ge=1, le=720)
     is_remote: bool | None = None
+
+
+class AtsBoardTarget(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    careers_url: str = Field(min_length=5, max_length=2048)
+    provider: str | None = None
+    board_token: str | None = None
+    limit: int = Field(default=25, ge=1, le=200)
+
+
+class AtsScanTriggerRequest(BaseModel):
+    companies: list[AtsBoardTarget] = Field(min_length=1, max_length=20)

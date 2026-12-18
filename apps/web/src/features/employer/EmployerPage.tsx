@@ -16,6 +16,8 @@ export function EmployerPage() {
   const [applyUrl, setApplyUrl] = useState("");
   const [workMode, setWorkMode] = useState("remote");
   const [desc, setDesc] = useState("");
+  const [atsUrl, setAtsUrl] = useState("");
+  const [syncResult, setSyncResult] = useState<string | null>(null);
 
   const isEmployer = user?.role === "employer" || user?.role === "admin";
 
@@ -53,6 +55,15 @@ export function EmployerPage() {
       setTitle("");
       setApplyUrl("");
       setDesc("");
+      qc.invalidateQueries({ queryKey: ["employer-jobs"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+
+  const atsSyncMut = useMutation({
+    mutationFn: () => api.syncEmployerAts(atsUrl),
+    onSuccess: (res) => {
+      setSyncResult(`Synced ${res.imported} ${res.imported === 1 ? "role" : "roles"} via ${res.provider || "ATS"}`);
       qc.invalidateQueries({ queryKey: ["employer-jobs"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });
     },
@@ -181,6 +192,30 @@ export function EmployerPage() {
           </form>
         </Card>
       </div>
+
+      <Card className="p-4 space-y-3">
+        <h2 className="text-sm font-bold text-inkPrimary">Public ATS Board Auto-Sync</h2>
+        <form
+          className="flex flex-col sm:flex-row gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            atsSyncMut.mutate();
+          }}
+        >
+          <input
+            required
+            type="url"
+            value={atsUrl}
+            onChange={(e) => setAtsUrl(e.target.value)}
+            placeholder="https://jobs.ashbyhq.com/your-company"
+            className="flex-1 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+          />
+          <Button type="submit" size="sm" variant="secondary" disabled={!ep?.configured || atsSyncMut.isPending}>
+            {atsSyncMut.isPending ? "Syncing..." : "Sync ATS Board"}
+          </Button>
+        </form>
+        {syncResult && <p className="text-xs text-statusLive font-mono">{syncResult}</p>}
+      </Card>
 
       <Card className="p-4 space-y-2">
         <h2 className="text-sm font-bold text-inkPrimary">Your Published Roles</h2>

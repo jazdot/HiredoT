@@ -10,11 +10,23 @@ cp apps/web/public/brand/icons/favicon.ico apps/web/public/favicon.ico
 cp apps/web/public/brand/icons/favicon-16.png apps/web/public/favicon-16.png
 cp apps/web/public/brand/icons/favicon-32.png apps/web/public/favicon-32.png
 
-echo "[2/4] Ensuring shallow vendor clones..."
+echo "[2/4] Ensuring pinned shallow vendor clones from vendor/UPSTREAM_PINS.json..."
 mkdir -p vendor
-[ -d vendor/career-ops/.git ] || git clone --depth 1 https://github.com/career-ops-hq/career-ops.git vendor/career-ops
-[ -d vendor/jobspy/.git ] || git clone --depth 1 https://github.com/speedyapply/JobSpy.git vendor/jobspy
-[ -d vendor/jobsync/.git ] || git clone --depth 1 https://github.com/Gsync/jobsync.git vendor/jobsync
+python3 - << "PYEOF"
+import json, subprocess, pathlib
+pins = json.loads(pathlib.Path("vendor/UPSTREAM_PINS.json").read_text())
+for name, meta in pins.items():
+    dest = pathlib.Path("vendor") / name
+    repo = meta["repo"]
+    sha = meta["commit"]
+    if not (dest / ".git").exists():
+        subprocess.check_call(["git", "clone", "--depth", "1", repo, str(dest)])
+    current = subprocess.check_output(["git", "-C", str(dest), "rev-parse", "HEAD"], text=True).strip()
+    if current != sha:
+        subprocess.check_call(["git", "-C", str(dest), "fetch", "--depth", "1", "origin", sha])
+        subprocess.check_call(["git", "-C", str(dest), "checkout", "--detach", sha])
+    print(f"  Pinned {name} @ {sha[:7]}")
+PYEOF
 
 echo "[3/4] Checking toolchain..."
 export PATH="$HOME/.local/bin:$PATH"
