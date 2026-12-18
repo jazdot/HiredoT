@@ -1,0 +1,46 @@
+"""Export all ORM models for SQLAlchemy metadata and Alembic discovery."""
+from app.core.database import Base
+from app.models.auth import ApiKey, RefreshToken, User, UserAiConfig, UserEmailConfig
+from app.models.jobs import CanonicalJob, Company, CompanyWatchlist, IngestionRun, JobSource
+from app.models.observability import AiUsageLog, EmployerProfile
+from app.models.pipeline import (
+    Application,
+    ApplicationEvent,
+    Contact,
+    InboundEmailLog,
+    Interview,
+    JobEvaluation,
+    Notification,
+    SavedSearch,
+    TailoredResume,
+    Task,
+)
+from app.models.profile import CandidateProfile, StarStory
+
+__all__ = [
+    "Base",
+    "User",
+    "RefreshToken",
+    "ApiKey",
+    "UserAiConfig",
+    "UserEmailConfig",
+    "Company",
+    "CompanyWatchlist",
+    "CanonicalJob",
+    "JobSource",
+    "IngestionRun",
+    "CandidateProfile",
+    "StarStory",
+    "JobEvaluation",
+    "TailoredResume",
+    "Application",
+    "ApplicationEvent",
+    "Contact",
+    "Interview",
+    "Task",
+    "SavedSearch",
+    "Notification",
+    "InboundEmailLog",
+    "AiUsageLog",
+    "EmployerProfile",
+]

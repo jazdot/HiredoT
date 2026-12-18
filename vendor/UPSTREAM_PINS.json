@@ -1,0 +1,17 @@
+{
+  "career-ops": {
+    "repo": "https://github.com/career-ops-hq/career-ops.git",
+    "commit": "789b459cc801bb5f65dca021b42ebcce284de12e",
+    "license": "MIT"
+  },
+  "jobspy": {
+    "repo": "https://github.com/speedyapply/JobSpy.git",
+    "commit": "c1be997b61d6acefec8328f5f56c968ceef7e28a",
+    "license": "MIT"
+  },
+  "jobsync": {
+    "repo": "https://github.com/Gsync/jobsync.git",
+    "commit": "a72fc85c9af2cbfd393e287114b065f966e15427",
+    "license": "MIT"
+  }
+}

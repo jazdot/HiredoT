@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 124" width="1200" height="392">
+  <title>HiredoT Horizontal Lockup</title>
+  <g transform="translate(14, 15) scale(0.92)">
+  <path d="M 36.5 29 V 21.5 C 36.5 17.5 39.5 15 43.5 15 H 56.5 C 60.5 15 63.5 17.5 63.5 21.5 V 29" fill="none" stroke="#18181B" stroke-width="7.6" stroke-linecap="round"/>
+  <rect x="12" y="28" width="76" height="56" rx="15" fill="#18181B"/>
+  <circle cx="50" cy="56" r="19.5" fill="#F4F1EA"/>
+  <path d="M 50 43.5 V 56 L 58.833 61.100" fill="none" stroke="#18181B" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50" cy="56" r="5.2" fill="#B8892D"/>
+  </g>
+  <text x="122" y="70" font-family="'DejaVu Sans', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.66" fill="#18181B">Hire<tspan fill="#857F77">do</tspan><tspan fill="#B8892D">T</tspan></text>
+  <text x="125" y="90.8" font-family="'DejaVu Sans', 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif" font-size="13.0" font-weight="700" letter-spacing="7.54" fill="#18181B">HIRED&#160;<tspan fill="#857F77">ON</tspan>&#160;<tspan fill="#B8892D">TIME</tspan></text>
+</svg>

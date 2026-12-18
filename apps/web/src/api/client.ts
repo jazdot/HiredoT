@@ -1,0 +1,257 @@
+/** Typed API client using HttpOnly cookie auth with automatic refresh rotation. */
+import type {
+  AiConfigDTO,
+  AiUsageResponseDTO,
+  AnalyticsOverviewDTO,
+  ApiKeyDTO,
+  ApplicationDTO,
+  AuthTokenResponseDTO,
+  CandidateProfileDTO,
+  CanonicalJobDTO,
+  CompanySummaryDTO,
+  ContactDTO,
+  InboundEmailLogDTO,
+  InterviewDTO,
+  JobCaptureRequestDTO,
+  JobCaptureResponseDTO,
+  JobEvaluationDTO,
+  JobFeedResponseDTO,
+  NotificationDTO,
+  SavedSearchDTO,
+  StarStoryDTO,
+  TailoredResumeDTO,
+  TaskDTO,
+  UserDTO,
+} from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function rawRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  retryOn401 = true
+): Promise<T> {
+  const headers = new Headers(init.headers || {});
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const resp = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+
+  if (resp.status === 401 && retryOn401 && !path.startsWith("/api/v1/auth/")) {
+    const ref = await fetch("/api/v1/auth/refresh", {
+      method: "POST",
+      credentials: "include",
+    });
+    if (ref.ok) {
+      return rawRequest<T>(path, init, false);
+    }
+  }
+
+  if (resp.status === 204) {
+    return undefined as T;
+  }
+
+  if (!resp.ok) {
+    let msg = `Request failed (${resp.status})`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) msg = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+    } catch {
+      // ignore non-json error
+    }
+    throw new ApiError(resp.status, msg);
+  }
+
+  const ct = resp.headers.get("content-type") || "";
+  if (ct.includes("application/json")) {
+    return resp.json() as Promise<T>;
+  }
+  return resp.text() as unknown as T;
+}
+
+export const api = {
+  // Auth
+  session: () => rawRequest<{ authenticated: boolean; user: UserDTO | null }>("/api/v1/auth/session"),
+  me: () => rawRequest<UserDTO>("/api/v1/auth/me"),
+  login: (body: { email: string; password: string }) =>
+    rawRequest<AuthTokenResponseDTO>("/api/v1/auth/login", { method: "POST", body: JSON.stringify(body) }),
+  register: (body: { email: string; password: string; full_name: string; role: "candidate" | "employer" }) =>
+    rawRequest<AuthTokenResponseDTO>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  logout: () => rawRequest<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
+  updateMe: (body: Partial<UserDTO>) =>
+    rawRequest<UserDTO>("/api/v1/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
+
+  // API Keys
+  listApiKeys: () => rawRequest<ApiKeyDTO[]>("/api/v1/auth/api-keys"),
+  createApiKey: (body: { name: string; scopes: string[]; expires_days?: number }) =>
+    rawRequest<ApiKeyDTO & { raw_key: string }>("/api/v1/auth/api-keys", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteApiKey: (id: string) =>
+    rawRequest<void>(`/api/v1/auth/api-keys/${id}`, { method: "DELETE" }),
+
+  // Jobs & Feed
+  listJobs: (params: Record<string, string | boolean | number | undefined>) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== "" && v !== false) qs.set(k, String(v));
+    });
+    return rawRequest<JobFeedResponseDTO>(`/api/v1/jobs?${qs.toString()}`);
+  },
+  getJob: (id: string) => rawRequest<CanonicalJobDTO>(`/api/v1/jobs/${id}`),
+  captureJob: (body: JobCaptureRequestDTO) =>
+    rawRequest<JobCaptureResponseDTO>("/api/v1/jobs/capture", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  checkLiveness: (id: string) =>
+    rawRequest<{ job_id: string; status: string; verdict: Record<string, unknown> }>(
+      `/api/v1/jobs/${id}/liveness-check`,
+      { method: "POST" }
+    ),
+  listSavedSearches: () => rawRequest<SavedSearchDTO[]>("/api/v1/jobs/saved-searches"),
+  createSavedSearch: (body: { name: string; filters_json: Record<string, unknown>; alert_enabled?: boolean }) =>
+    rawRequest<SavedSearchDTO>("/api/v1/jobs/saved-searches", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteSavedSearch: (id: string) =>
+    rawRequest<void>(`/api/v1/jobs/saved-searches/${id}`, { method: "DELETE" }),
+
+  // Evaluations & Gambit
+  listEvaluations: () => rawRequest<JobEvaluationDTO[]>("/api/v1/evaluations"),
+  getEvaluation: (jobId: string) => rawRequest<JobEvaluationDTO>(`/api/v1/evaluations/${jobId}`),
+  evaluateJob: (jobId: string, body: { force_override?: boolean; override_reason?: string; force_draft?: boolean } = {}) =>
+    rawRequest<JobEvaluationDTO>(`/api/v1/evaluations/${jobId}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  gambitPitch: (body: { company_id: string; signals_text: string }) =>
+    rawRequest<{ subject: string; body: string; target_role_hypothesis: string; grounded_proof_points: string[] }>(
+      "/api/v1/evaluations/gambit-pitch",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+
+  // Profile & STAR Stories
+  getProfile: () => rawRequest<CandidateProfileDTO>("/api/v1/profile"),
+  updateProfile: (body: Partial<CandidateProfileDTO>) =>
+    rawRequest<CandidateProfileDTO>("/api/v1/profile", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  listStories: () => rawRequest<StarStoryDTO[]>("/api/v1/profile/star-stories"),
+  createStory: (body: Partial<StarStoryDTO>) =>
+    rawRequest<StarStoryDTO>("/api/v1/profile/star-stories", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  verifyStory: (id: string) =>
+    rawRequest<{ story_id: string; provenance: string }>(`/api/v1/profile/star-stories/${id}/verify`, {
+      method: "POST",
+    }),
+  deleteStory: (id: string) =>
+    rawRequest<void>(`/api/v1/profile/star-stories/${id}`, { method: "DELETE" }),
+
+  // Tailored Resumes
+  listResumes: () => rawRequest<TailoredResumeDTO[]>("/api/v1/resumes"),
+  tailorResume: (body: { canonical_job_id?: string | null; application_id?: string | null; custom_content?: unknown }) =>
+    rawRequest<TailoredResumeDTO>("/api/v1/resumes/tailor", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  // Applications Pipeline
+  listApplications: (stage?: string) =>
+    rawRequest<ApplicationDTO[]>(`/api/v1/applications${stage ? `?stage=${encodeURIComponent(stage)}` : ""}`),
+  createApplication: (body: { canonical_job_id: string; stage?: string; source_channel?: string; notes_md?: string }) =>
+    rawRequest<ApplicationDTO>("/api/v1/applications", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateApplication: (id: string, body: Partial<ApplicationDTO>) =>
+    rawRequest<ApplicationDTO>(`/api/v1/applications/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  listApplicationEvents: (id: string) =>
+    rawRequest<Array<{ id: string; from_stage: string | null; to_stage: string; trigger: string; created_at: string }>>(
+      `/api/v1/applications/${id}/events`
+    ),
+
+  // CRM
+  listCompanies: (q?: string, watchlistedOnly?: boolean) => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (watchlistedOnly) qs.set("watchlisted_only", "true");
+    return rawRequest<CompanySummaryDTO[]>(`/api/v1/crm/companies?${qs.toString()}`);
+  },
+  getCompanyDossier: (id: string) =>
+    rawRequest<{ company: CompanySummaryDTO; live_jobs: CanonicalJobDTO[]; contacts: ContactDTO[]; application_count: number }>(
+      `/api/v1/crm/companies/${id}`
+    ),
+  toggleWatchlist: (id: string) =>
+    rawRequest<{ company_id: string; watchlisted: boolean; watchlist_count: number }>(
+      `/api/v1/crm/companies/${id}/watchlist`,
+      { method: "POST" }
+    ),
+  listContacts: () => rawRequest<ContactDTO[]>("/api/v1/crm/contacts"),
+  createContact: (body: Partial<ContactDTO>) =>
+    rawRequest<ContactDTO>("/api/v1/crm/contacts", { method: "POST", body: JSON.stringify(body) }),
+  listInterviews: () => rawRequest<InterviewDTO[]>("/api/v1/crm/interviews"),
+  createInterview: (body: Partial<InterviewDTO>) =>
+    rawRequest<InterviewDTO>("/api/v1/crm/interviews", { method: "POST", body: JSON.stringify(body) }),
+  listTasks: () => rawRequest<TaskDTO[]>("/api/v1/crm/tasks"),
+  createTask: (body: Partial<TaskDTO>) =>
+    rawRequest<TaskDTO>("/api/v1/crm/tasks", { method: "POST", body: JSON.stringify(body) }),
+  updateTask: (id: string, body: { completed?: boolean; priority?: string; title?: string }) =>
+    rawRequest<TaskDTO>(`/api/v1/crm/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  listNotifications: () => rawRequest<NotificationDTO[]>("/api/v1/crm/notifications"),
+  markNotificationRead: (id: string) =>
+    rawRequest<{ status: string }>(`/api/v1/crm/notifications/${id}/read`, { method: "POST" }),
+
+  // Analytics & AI Settings
+  getAnalyticsOverview: () => rawRequest<AnalyticsOverviewDTO>("/api/v1/analytics/overview"),
+  listAiConfigs: () => rawRequest<AiConfigDTO[]>("/api/v1/ai-settings/configs"),
+  upsertAiConfig: (body: Record<string, unknown>) =>
+    rawRequest<AiConfigDTO>("/api/v1/ai-settings/configs", { method: "PUT", body: JSON.stringify(body) }),
+  getAiUsage: () => rawRequest<AiUsageResponseDTO>("/api/v1/ai-settings/usage"),
+
+  // Email Sync
+  listEmailLogs: () => rawRequest<InboundEmailLogDTO[]>("/api/v1/email-sync/logs"),
+  ingestInboundEmail: (body: { sender_email: string; sender_name?: string; subject: string; body_text: string }) =>
+    rawRequest<InboundEmailLogDTO>("/api/v1/email-sync/inbound", { method: "POST", body: JSON.stringify(body) }),
+  confirmEmailLog: (id: string) =>
+    rawRequest<InboundEmailLogDTO>(`/api/v1/email-sync/logs/${id}/confirm`, { method: "POST" }),
+  undoEmailLog: (id: string) =>
+    rawRequest<InboundEmailLogDTO>(`/api/v1/email-sync/logs/${id}/undo`, { method: "POST" }),
+
+  // Employer Portal
+  getEmployerProfile: () => rawRequest<Record<string, unknown>>("/api/v1/employer/profile"),
+  setupEmployer: (body: Record<string, unknown>) =>
+    rawRequest<Record<string, unknown>>("/api/v1/employer/setup", { method: "POST", body: JSON.stringify(body) }),
+  postEmployerJob: (body: Record<string, unknown>) =>
+    rawRequest<CanonicalJobDTO>("/api/v1/employer/jobs", { method: "POST", body: JSON.stringify(body) }),
+  listEmployerJobs: () => rawRequest<CanonicalJobDTO[]>("/api/v1/employer/jobs"),
+
+  // Export/Import
+  importZip: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return rawRequest<{ status: string; counts: Record<string, number> }>("/api/v1/export/import", {
+      method: "POST",
+      body: fd,
+    });
+  },
+};

@@ -1,0 +1,33 @@
+# Cloned upstream repos (pins tracked in vendor/UPSTREAM_PINS.json)
+vendor/*
+!vendor/UPSTREAM_PINS.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Web / Extension
+node_modules/
+apps/web/dist/
+apps/extension/dist/
+*.local
+
+# Storage / artifacts / secrets
+.env
+storage/
+*.pdf
+!apps/web/public/**/*.pdf
+playwright-report/
+test-results/
+.DS_Store
+
+**/node_modules/
+**/dist/
+e2e/test-results/
+e2e/playwright-report/
+services/api/storage/
+apps/web/dev-dist/

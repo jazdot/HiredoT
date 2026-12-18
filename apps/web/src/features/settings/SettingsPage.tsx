@@ -1,0 +1,308 @@
+import React, { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, KeyRound, Mail, RotateCcw, Upload } from "lucide-react";
+import { api } from "../../api/client";
+import { useAuth } from "../../context/AuthContext";
+import { Button, Card } from "../../components/ui";
+
+export function SettingsPage() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+
+  // BYOK LLM
+  const [provider, setProvider] = useState("gemini");
+  const [modelFast, setModelFast] = useState("gemini-2.5-flash");
+  const [modelDeep, setModelDeep] = useState("gemini-2.5-pro");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [budget, setBudget] = useState("25.00");
+
+  // API Key create
+  const [newKeyName, setNewKeyName] = useState("");
+  const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
+
+  // Inbound Email Test
+  const [emSender, setEmSender] = useState("");
+  const [emSubject, setEmSubject] = useState("");
+  const [emBody, setEmBody] = useState("");
+
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+
+  const { data: aiConfigs = [] } = useQuery({ queryKey: ["ai-configs"], queryFn: api.listAiConfigs });
+  const { data: apiKeys = [] } = useQuery({ queryKey: ["api-keys"], queryFn: api.listApiKeys });
+  const { data: emailLogs = [] } = useQuery({ queryKey: ["email-logs"], queryFn: api.listEmailLogs });
+
+  const saveAiMut = useMutation({
+    mutationFn: () =>
+      api.upsertAiConfig({
+        provider,
+        model_fast: modelFast,
+        model_deep: modelDeep,
+        api_key: apiKeyInput || undefined,
+        monthly_budget_usd: Number(budget) || 25,
+        is_active: true,
+      }),
+    onSuccess: () => {
+      setApiKeyInput("");
+      qc.invalidateQueries({ queryKey: ["ai-configs"] });
+    },
+  });
+
+  const createKeyMut = useMutation({
+    mutationFn: () =>
+      api.createApiKey({
+        name: newKeyName.trim(),
+        scopes: ["jobs:read", "jobs:write", "evaluations:write", "applications:read", "applications:write", "profile:read", "mcp:invoke"],
+      }),
+    onSuccess: (res) => {
+      setNewKeyName("");
+      setCreatedRawKey(res.raw_key);
+      qc.invalidateQueries({ queryKey: ["api-keys"] });
+    },
+  });
+
+  const deleteKeyMut = useMutation({
+    mutationFn: (id: string) => api.deleteApiKey(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
+  });
+
+  const testEmailMut = useMutation({
+    mutationFn: () =>
+      api.ingestInboundEmail({
+        sender_email: emSender,
+        subject: emSubject,
+        body_text: emBody,
+      }),
+    onSuccess: () => {
+      setEmSender("");
+      setEmSubject("");
+      setEmBody("");
+      qc.invalidateQueries({ queryKey: ["email-logs"] });
+      qc.invalidateQueries({ queryKey: ["applications"] });
+      qc.invalidateQueries({ queryKey: ["notifications"] });
+    },
+  });
+
+  const undoEmailMut = useMutation({
+    mutationFn: (id: string) => api.undoEmailLog(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["email-logs"] });
+      qc.invalidateQueries({ queryKey: ["applications"] });
+    },
+  });
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-bold text-inkPrimary">Settings, BYOK AI, Email Sync &amp; Portability</h1>
+        <p className="text-xs text-inkSecondary">
+          Encrypted BYOK model routing, dedicated inbound tracking alias, scoped API keys, and ZIP export/import.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* BYOK LLM */}
+        <Card className="p-4 space-y-3">
+          <h2 className="text-sm font-bold text-inkPrimary">BYOK AI Provider</h2>
+          <form
+            className="space-y-2.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveAiMut.mutate();
+            }}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+              >
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="ollama">Local Ollama</option>
+              </select>
+              <input
+                type="number"
+                step="0.5"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                placeholder="Monthly Budget $"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono tabular-nums"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={modelFast}
+                onChange={(e) => setModelFast(e.target.value)}
+                placeholder="Fast model"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+              />
+              <input
+                value={modelDeep}
+                onChange={(e) => setModelDeep(e.target.value)}
+                placeholder="Deep model"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+              />
+            </div>
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder="Fernet-encrypted API key (leave blank for Ollama)"
+              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+            />
+            <Button type="submit" size="sm">Save Active Provider</Button>
+          </form>
+          {aiConfigs.map((c) => (
+            <div key={c.id} className="text-xs p-2 rounded bg-canvas border border-borderSubtle flex justify-between">
+              <span className="font-mono">{c.provider}: {c.model_deep}</span>
+              <span className={c.is_active ? "text-statusLive font-semibold" : "text-inkSecondary"}>
+                {c.is_active ? "Active" : "Inactive"}
+              </span>
+            </div>
+          ))}
+        </Card>
+
+        {/* Scoped API Keys */}
+        <Card className="p-4 space-y-3">
+          <h2 className="text-sm font-bold text-inkPrimary flex items-center gap-1.5">
+            <KeyRound className="w-4 h-4" /> Extension &amp; MCP API Keys
+          </h2>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              createKeyMut.mutate();
+            }}
+          >
+            <input
+              required
+              value={newKeyName}
+              onChange={(e) => setNewKeyName(e.target.value)}
+              placeholder="Chrome Extension / Claude MCP"
+              className="flex-1 px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+            />
+            <Button type="submit" size="sm">Create Key</Button>
+          </form>
+          {createKeyMut.isError && (
+            <p className="text-xs text-statusDanger">{(createKeyMut.error as Error).message}</p>
+          )}
+          {createdRawKey && (
+            <div className="p-2.5 rounded bg-goldSoft border border-gold/40 text-xs font-mono break-all">
+              Copy now (shown once): <strong>{createdRawKey}</strong>
+            </div>
+          )}
+          <div className="space-y-1.5">
+            {apiKeys.map((k) => (
+              <div key={k.id} className="p-2 rounded bg-canvas border border-borderSubtle flex items-center justify-between text-xs">
+                <div>
+                  <span className="font-semibold text-inkPrimary">{k.name}</span>{" "}
+                  <span className="font-mono text-inkSecondary">{k.key_prefix}…</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteKeyMut.mutate(k.id)}
+                  className="text-statusDanger text-[11px] hover:underline"
+                >
+                  Revoke
+                </button>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        {/* Email Sync */}
+        <Card className="p-4 space-y-3">
+          <h2 className="text-sm font-bold text-inkPrimary flex items-center gap-1.5">
+            <Mail className="w-4 h-4" /> Inbound Email Sync &amp; 1-Click Undo
+          </h2>
+          <div className="p-2.5 rounded bg-canvas border border-borderSubtle text-xs">
+            <span className="text-inkSecondary">Your forwarding alias: </span>
+            <code className="font-mono text-inkPrimary font-semibold">{user?.inbound_track_alias}</code>
+          </div>
+          <form
+            className="space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              testEmailMut.mutate();
+            }}
+          >
+            <input
+              required
+              type="email"
+              value={emSender}
+              onChange={(e) => setEmSender(e.target.value)}
+              placeholder="Sender (recruiter@company.com)"
+              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+            />
+            <input
+              required
+              value={emSubject}
+              onChange={(e) => setEmSubject(e.target.value)}
+              placeholder="Email Subject (e.g. Interview Invitation)"
+              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+            />
+            <textarea
+              required
+              rows={2}
+              value={emBody}
+              onChange={(e) => setEmBody(e.target.value)}
+              placeholder="Paste email body to parse..."
+              className="w-full p-2 text-xs bg-canvas border border-borderStrong rounded"
+            />
+            <Button type="submit" size="sm">Parse Inbound Email</Button>
+          </form>
+          <div className="space-y-1.5 max-h-40 overflow-y-auto">
+            {emailLogs.map((l) => (
+              <div key={l.id} className="p-2 rounded bg-canvas border border-borderSubtle flex items-center justify-between text-xs gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium truncate">{l.subject}</p>
+                  <p className="text-[11px] font-mono text-inkSecondary">
+                    {l.detected_stage || "unclassified"} ({Math.round(l.confidence * 100)}%)
+                  </p>
+                </div>
+                {l.previous_stage && !l.undone_at && (
+                  <Button size="sm" variant="secondary" onClick={() => undoEmailMut.mutate(l.id)}>
+                    <RotateCcw className="w-3 h-3" /> Undo
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        {/* Export / Import */}
+        <Card className="p-4 space-y-3">
+          <h2 className="text-sm font-bold text-inkPrimary">Full Data Portability (ZIP)</h2>
+          <p className="text-xs text-inkSecondary">
+            Download your MasterProfile, STAR stories, applications, contacts, and tasks or restore from backup.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href="/api/v1/export/zip"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-[#18181B] text-[#F4F1EA] dark:bg-[#F4F1EA] dark:text-[#18181B]"
+            >
+              <Download className="w-3.5 h-3.5" /> Export Backup ZIP
+            </a>
+            <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-borderStrong bg-surface cursor-pointer hover:bg-subtle">
+              <Upload className="w-3.5 h-3.5" /> Import Backup ZIP
+              <input
+                type="file"
+                accept=".zip"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const res = await api.importZip(file);
+                  setImportMsg(`Restored: ${JSON.stringify(res.counts)}`);
+                  qc.invalidateQueries();
+                }}
+              />
+            </label>
+          </div>
+          {importMsg && <p className="text-xs text-statusLive font-mono">{importMsg}</p>}
+        </Card>
+      </div>
+    </div>
+  );
+}

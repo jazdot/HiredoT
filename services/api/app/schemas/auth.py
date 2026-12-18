@@ -1,0 +1,88 @@
+"""Pydantic v2 schemas for authentication, user accounts, and scoped API keys."""
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+ALLOWED_SCOPES = {
+    "jobs:read",
+    "jobs:write",
+    "evaluations:write",
+    "applications:read",
+    "applications:write",
+    "profile:read",
+    "profile:write",
+    "resumes:read",
+    "resumes:write",
+    "mcp:invoke",
+    "*",
+}
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=1, max_length=200)
+    role: Literal["candidate", "employer"] = "candidate"
+    timezone: str = Field(default="UTC", max_length=64)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+    device_info: str | None = Field(default=None, max_length=255)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str | None = None
+    device_info: str | None = Field(default=None, max_length=255)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: str
+    full_name: str
+    role: str
+    timezone: str
+    preferences_json: dict
+    inbound_track_alias: str
+    created_at: datetime
+
+
+class UserUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=200)
+    timezone: str | None = Field(default=None, max_length=64)
+    preferences_json: dict | None = None
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserOut
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[str] = Field(min_length=1)
+    expires_days: int | None = Field(default=90, ge=1, le=3650)
+
+
+class ApiKeyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    key_prefix: str
+    scopes: list[str]
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    created_at: datetime
+
+
+class ApiKeyCreatedResponse(ApiKeyOut):
+    raw_key: str

@@ -1,0 +1,458 @@
+"""Job Discovery Feed, Capture, Liveness Check, Saved Searches, and Ingestion Telemetry."""
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.core.security import ACCESS_COOKIE_NAME, decode_access_token, get_current_user, require_scopes
+from app.ingestion.ats_bridge_client import AtsBridgeClient
+from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
+from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
+from app.ingestion.liveness import check_and_update_job_liveness, dispatch_first_mover_alerts
+from app.models.auth import User
+from app.models.jobs import CanonicalJob, Company, IngestionRun
+from app.models.pipeline import Application, ApplicationEvent, JobEvaluation, SavedSearch
+from app.schemas.jobs import (
+    CanonicalJobOut,
+    CompanySummaryOut,
+    IngestionRunOut,
+    JobCaptureRequest,
+    JobCaptureResponse,
+    JobFeedResponse,
+    JobSourceOut,
+    JobSpyTriggerRequest,
+    SavedSearchCreate,
+    SavedSearchOut,
+)
+
+router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
+K_ANONYMITY_MIN_SAMPLES = 5
+
+
+async def _optional_user(request: Request, db: AsyncSession) -> User | None:
+    auth_header = request.headers.get("Authorization", "")
+    token = None
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+    elif ACCESS_COOKIE_NAME in request.cookies:
+        token = request.cookies[ACCESS_COOKIE_NAME]
+    if not token:
+        return None
+    try:
+        payload = decode_access_token(token)
+        return await db.get(User, UUID(payload["sub"]))
+    except Exception:
+        return None
+
+
+def _human_age(dt: datetime, now: datetime) -> str:
+    mins = max(1, int((now - dt).total_seconds() // 60))
+    if mins < 60:
+        return f"{mins}m ago"
+    hours = mins // 60
+    if hours < 24:
+        return f"{hours}h ago"
+    return f"{hours // 24}d ago"
+
+
+def serialize_job(
+    job: CanonicalJob,
+    now: datetime | None = None,
+    eval_score: float | None = None,
+    app_stage: str | None = None,
+) -> CanonicalJobOut:
+    now = now or datetime.now(UTC)
+    comp = job.company
+    # Enforce k-anonymity (n >= 5) before surfacing public company response speed
+    med_hours = (
+        comp.median_response_hours
+        if comp.response_sample_count >= K_ANONYMITY_MIN_SAMPLES
+        else None
+    )
+    comp_out = CompanySummaryOut(
+        id=comp.id,
+        slug=comp.slug,
+        name=comp.name,
+        domain=comp.domain,
+        ats_provider=comp.ats_provider,
+        logo_url=comp.logo_url,
+        is_verified_employer=comp.is_verified_employer,
+        on_time_sla_badge=comp.on_time_sla_badge,
+        median_response_hours=med_hours,
+        response_sample_count=comp.response_sample_count,
+        repost_churn_rate=comp.repost_churn_rate,
+    )
+
+    is_fresh = job.status == "live" and (now - job.first_seen_at) <= timedelta(hours=2)
+    pills: list[str] = []
+    if is_fresh:
+        pills.append("Fresh · <2h")
+    if job.status == "live":
+        pills.append(f"Live · verified {_human_age(job.last_verified_live_at, now)}")
+    else:
+        pills.append(job.status.capitalize())
+    flags = job.trust_flags_json or {}
+    if job.is_employer_direct or comp.on_time_sla_badge:
+        pills.append("Verified On-Time" if comp.on_time_sla_badge else "Direct Employer")
+    elif flags.get("has_direct_ats"):
+        prov = (flags.get("ats_provider") or comp.ats_provider or "ATS").title()
+        pills.append(f"Direct ATS ({prov})")
+    if job.repost_count_90d > 0:
+        pills.append(f"Reposted {job.repost_count_90d}x in 90d")
+    if med_hours is not None:
+        days = max(1, round(med_hours / 24))
+        pills.append(f"Replies in ~{days}d (n={comp.response_sample_count})")
+
+    return CanonicalJobOut(
+        id=job.id,
+        company_id=job.company_id,
+        company=comp_out,
+        direct_apply_url=job.direct_apply_url,
+        title=job.title,
+        title_normalized=job.title_normalized,
+        location_raw=job.location_raw,
+        location_country=job.location_country,
+        work_mode=job.work_mode,
+        min_exp_years=job.min_exp_years,
+        max_exp_years=job.max_exp_years,
+        salary_min=job.salary_min,
+        salary_max=job.salary_max,
+        salary_currency=job.salary_currency,
+        description_raw=job.description_raw,
+        status=job.status,
+        first_seen_at=job.first_seen_at,
+        last_verified_live_at=job.last_verified_live_at,
+        repost_count_90d=job.repost_count_90d,
+        trust_flags_json=flags,
+        is_employer_direct=job.is_employer_direct,
+        is_fresh_2h=is_fresh,
+        trust_pills=pills,
+        sources=[JobSourceOut.model_validate(s) for s in (job.sources or [])],
+        user_eval_score=eval_score,
+        user_application_stage=app_stage,
+    )
+
+
+@router.get("", response_model=JobFeedResponse)
+async def list_jobs(
+    request: Request,
+    q: str | None = None,
+    fresh_2h: bool = False,
+    work_mode: str | None = None,
+    country: str | None = None,
+    status_filter: str = Query(default="live", alias="status"),
+    ats_direct_only: bool = False,
+    verified_employer_only: bool = False,
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+) -> JobFeedResponse:
+    now = datetime.now(UTC)
+    stmt = (
+        select(CanonicalJob)
+        .join(Company, CanonicalJob.company_id == Company.id)
+        .options(selectinload(CanonicalJob.company), selectinload(CanonicalJob.sources))
+    )
+    count_stmt = select(func.count(CanonicalJob.id)).join(
+        Company, CanonicalJob.company_id == Company.id
+    )
+
+    conditions = []
+    if status_filter and status_filter != "all":
+        conditions.append(CanonicalJob.status == status_filter)
+    if fresh_2h:
+        conditions.append(CanonicalJob.first_seen_at >= now - timedelta(hours=2))
+    if work_mode:
+        conditions.append(CanonicalJob.work_mode == work_mode)
+    if country:
+        conditions.append(func.lower(CanonicalJob.location_country) == country.strip().lower())
+    if verified_employer_only:
+        conditions.append(Company.is_verified_employer.is_(True))
+    if ats_direct_only:
+        conditions.append(CanonicalJob.trust_flags_json["has_direct_ats"].as_boolean().is_(True))
+    if q and q.strip():
+        pat = f"%{q.strip()}%"
+        conditions.append(
+            or_(
+                CanonicalJob.title.ilike(pat),
+                CanonicalJob.description_raw.ilike(pat),
+                Company.name.ilike(pat),
+            )
+        )
+
+    if conditions:
+        stmt = stmt.where(*conditions)
+        count_stmt = count_stmt.where(*conditions)
+
+    total = (await db.execute(count_stmt)).scalar_one()
+    jobs = (
+        await db.execute(
+            stmt.order_by(CanonicalJob.first_seen_at.desc()).offset(offset).limit(limit)
+        )
+    ).scalars().all()
+
+    user = await _optional_user(request, db)
+    eval_map: dict[UUID, float] = {}
+    app_map: dict[UUID, str] = {}
+    if user and jobs:
+        job_ids = [j.id for j in jobs]
+        eval_rows = (
+            await db.execute(
+                select(JobEvaluation.canonical_job_id, JobEvaluation.overall_score).where(
+                    JobEvaluation.user_id == user.id,
+                    JobEvaluation.canonical_job_id.in_(job_ids),
+                )
+            )
+        ).all()
+        eval_map = {jid: float(score) for jid, score in eval_rows}
+        app_rows = (
+            await db.execute(
+                select(Application.canonical_job_id, Application.stage).where(
+                    Application.user_id == user.id,
+                    Application.canonical_job_id.in_(job_ids),
+                )
+            )
+        ).all()
+        app_map = {jid: stg for jid, stg in app_rows}
+
+    return JobFeedResponse(
+        items=[
+            serialize_job(j, now=now, eval_score=eval_map.get(j.id), app_stage=app_map.get(j.id))
+            for j in jobs
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/saved-searches", response_model=list[SavedSearchOut])
+async def list_saved_searches(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[SavedSearchOut]:
+    rows = (
+        await db.execute(
+            select(SavedSearch)
+            .where(SavedSearch.user_id == user.id)
+            .order_by(SavedSearch.created_at.desc())
+        )
+    ).scalars().all()
+    return [SavedSearchOut.model_validate(r) for r in rows]
+
+
+@router.post("/saved-searches", response_model=SavedSearchOut, status_code=status.HTTP_201_CREATED)
+async def create_saved_search(
+    payload: SavedSearchCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SavedSearchOut:
+    row = SavedSearch(
+        user_id=user.id,
+        name=payload.name.strip(),
+        filters_json=payload.filters_json,
+        alert_enabled=payload.alert_enabled,
+        alert_channels=payload.alert_channels,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return SavedSearchOut.model_validate(row)
+
+
+@router.delete("/saved-searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_saved_search(
+    search_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    row = (
+        await db.execute(
+            select(SavedSearch).where(SavedSearch.id == search_id, SavedSearch.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved search not found")
+    await db.delete(row)
+    await db.commit()
+
+
+@router.get("/ingestion-runs", response_model=list[IngestionRunOut])
+async def list_ingestion_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[IngestionRunOut]:
+    rows = (
+        await db.execute(
+            select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(limit)
+        )
+    ).scalars().all()
+    return [IngestionRunOut.model_validate(r) for r in rows]
+
+
+@router.post("/ingest/jobspy")
+async def trigger_jobspy_scrape(
+    payload: JobSpyTriggerRequest,
+    _user: User = Depends(require_scopes("jobs:write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    outcome = await run_jobspy_ingestion(
+        db,
+        ScrapeRequest(
+            site_names=payload.site_names,
+            search_term=payload.search_term,
+            location=payload.location,
+            country_indeed=payload.country_indeed,
+            results_wanted=payload.results_wanted,
+            hours_old=payload.hours_old,
+            is_remote=payload.is_remote,
+        ),
+    )
+    alerts = await dispatch_first_mover_alerts(db)
+    return {
+        "run_id": outcome.run_id,
+        "jobs_found": outcome.jobs_found,
+        "jobs_new": outcome.jobs_new,
+        "jobs_deduped": outcome.jobs_deduped,
+        "errors": outcome.errors,
+        "warnings": outcome.warnings,
+        "alerts_dispatched": alerts,
+    }
+
+
+@router.post("/capture", response_model=JobCaptureResponse, status_code=status.HTTP_201_CREATED)
+async def capture_job(
+    payload: JobCaptureRequest,
+    user: User = Depends(require_scopes("jobs:write")),
+    db: AsyncSession = Depends(get_db),
+) -> JobCaptureResponse:
+    res = await upsert_canonical_job(
+        db,
+        IncomingJobPayload(
+            title=payload.title,
+            company_name=payload.company_name,
+            source_url=payload.source_url,
+            source_type=payload.source_type,
+            description_raw=payload.description_raw or payload.title,
+            location_raw=payload.location_raw,
+            location_country=payload.location_country,
+            work_mode=payload.work_mode,
+            salary_min=payload.salary_min,
+            salary_max=payload.salary_max,
+            salary_currency=payload.salary_currency,
+            external_id=payload.external_id,
+            ats_provider=payload.ats_provider,
+        ),
+    )
+
+    app_id: UUID | None = None
+    if payload.save_to_pipeline:
+        existing_app = (
+            await db.execute(
+                select(Application).where(
+                    Application.user_id == user.id,
+                    Application.canonical_job_id == res.canonical_job.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_app:
+            app_id = existing_app.id
+        else:
+            app_rec = Application(
+                user_id=user.id,
+                canonical_job_id=res.canonical_job.id,
+                company_id=res.canonical_job.company_id,
+                stage="saved",
+                source_channel=payload.source_type,
+            )
+            db.add(app_rec)
+            await db.flush()
+            db.add(
+                ApplicationEvent(
+                    application_id=app_rec.id,
+                    from_stage=None,
+                    to_stage="saved",
+                    trigger="extension" if payload.source_type == "extension" else "manual",
+                )
+            )
+            app_id = app_rec.id
+
+    await db.commit()
+    await dispatch_first_mover_alerts(db)
+
+    refreshed = (
+        await db.execute(
+            select(CanonicalJob)
+            .where(CanonicalJob.id == res.canonical_job.id)
+            .options(selectinload(CanonicalJob.company), selectinload(CanonicalJob.sources))
+        )
+    ).scalar_one()
+
+    return JobCaptureResponse(
+        job=serialize_job(refreshed),
+        created=res.created,
+        deduped=res.deduped,
+        reposted=res.reposted,
+        application_id=app_id,
+    )
+
+
+@router.get("/{job_id}", response_model=CanonicalJobOut)
+async def get_job_detail(
+    job_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> CanonicalJobOut:
+    job = (
+        await db.execute(
+            select(CanonicalJob)
+            .where(CanonicalJob.id == job_id)
+            .options(selectinload(CanonicalJob.company), selectinload(CanonicalJob.sources))
+        )
+    ).scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    user = await _optional_user(request, db)
+    eval_score = None
+    app_stage = None
+    if user:
+        ev = (
+            await db.execute(
+                select(JobEvaluation).where(
+                    JobEvaluation.user_id == user.id,
+                    JobEvaluation.canonical_job_id == job.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if ev:
+            eval_score = float(ev.overall_score)
+        ap = (
+            await db.execute(
+                select(Application).where(
+                    Application.user_id == user.id,
+                    Application.canonical_job_id == job.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if ap:
+            app_stage = ap.stage
+    return serialize_job(job, eval_score=eval_score, app_stage=app_stage)
+
+
+@router.post("/{job_id}/liveness-check")
+async def check_job_liveness(
+    job_id: UUID,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    job = await db.get(CanonicalJob, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    verdict = await check_and_update_job_liveness(db, job, bridge=AtsBridgeClient())
+    await db.commit()
+    return {"job_id": str(job.id), "status": job.status, "verdict": verdict}

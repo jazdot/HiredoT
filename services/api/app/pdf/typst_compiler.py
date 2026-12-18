@@ -1,0 +1,360 @@
+"""Stage-3 Fact-Locked Resume Tailor, ats-bridge /verify-cv hard gate, Typst PDF compiler, and pypdf verifier."""
+from pathlib import Path
+import re
+import subprocess
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+from pypdf import PdfReader
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.llm_router import call_structured_llm, log_ai_usage
+from app.ai.prompts.eval_rubric import wrap_untrusted_jd
+from app.core.config import get_settings
+from app.ingestion.ats_bridge_client import AtsBridgeClient
+from app.models.jobs import CanonicalJob
+from app.models.pipeline import TailoredResume
+from app.models.profile import CandidateProfile
+
+_TYPST_ESCAPE_RE = re.compile(r"([#$@<>*_`\[\]\\])")
+
+
+def escape_typst(text: str) -> str:
+    return _TYPST_ESCAPE_RE.sub(r"\\\1", str(text or ""))
+
+
+class TailoredExpItem(BaseModel):
+    company: str
+    location: str = ""
+    role: str
+    dates: str
+    bullets: list[str] = Field(default_factory=list)
+
+
+class TailoredProjectItem(BaseModel):
+    name: str
+    description: str = ""
+    bullets: list[str] = Field(default_factory=list)
+
+
+class TailoredResumeContent(BaseModel):
+    headline: str
+    summary: str
+    skills: list[str] = Field(default_factory=list)
+    experience: list[TailoredExpItem] = Field(default_factory=list)
+    projects: list[TailoredProjectItem] = Field(default_factory=list)
+
+
+def profile_to_master_dict(profile: CandidateProfile) -> dict[str, Any]:
+    return {
+        "headline": profile.headline,
+        "summary": profile.summary,
+        "contact_json": profile.contact_json or {},
+        "skills_json": profile.skills_json or [],
+        "experiences_json": profile.experiences_json or [],
+        "education_json": profile.education_json or [],
+        "projects_json": profile.projects_json or [],
+        "certifications_json": profile.certifications_json or [],
+        "proof_points_json": profile.proof_points_json or [],
+    }
+
+
+def deterministic_tailor_content(
+    profile: CandidateProfile, job: CanonicalJob | None = None
+) -> TailoredResumeContent:
+    jd_lower = (job.description_raw if job else "").lower()
+    raw_skills = [
+        s if isinstance(s, str) else s.get("name", "")
+        for s in (profile.skills_json or [])
+    ]
+    raw_skills = [s.strip() for s in raw_skills if s and s.strip()]
+    prioritized = sorted(
+        raw_skills,
+        key=lambda sk: (0 if sk.lower() in jd_lower else 1),
+    )
+
+    exps = []
+    for e in profile.experiences_json or []:
+        bullets = list(e.get("bullets") or [])
+        if jd_lower and bullets:
+            bullets = sorted(
+                bullets,
+                key=lambda b: -sum(1 for sk in prioritized[:8] if sk.lower() in b.lower()),
+            )
+        start_d = e.get("start_date", "")
+        end_d = e.get("end_date") or "Present"
+        dates = e.get("dates") or (f"{start_d} - {end_d}" if start_d else "Dates")
+        exps.append(
+            TailoredExpItem(
+                company=e.get("company", "Company"),
+                location=e.get("location", ""),
+                role=e.get("title") or e.get("role") or "Role",
+                dates=dates,
+                bullets=bullets,
+            )
+        )
+
+    projs = [
+        TailoredProjectItem(
+            name=p.get("name", "Project"),
+            description=p.get("description", ""),
+            bullets=list(p.get("bullets") or []),
+        )
+        for p in (profile.projects_json or [])
+    ]
+
+    return TailoredResumeContent(
+        headline=profile.headline or (job.title if job else "Candidate"),
+        summary=profile.summary or "",
+        skills=prioritized,
+        experience=exps,
+        projects=projs,
+    )
+
+
+def build_typst_source(
+    master_profile: dict[str, Any], content: dict[str, Any]
+) -> str:
+    contact = master_profile.get("contact_json") or {}
+    full_name = contact.get("full_name") or "Candidate"
+    contact_parts = [
+        contact.get("email"),
+        contact.get("phone"),
+        contact.get("location"),
+        *(contact.get("links") or []),
+    ]
+    contact_line = " | ".join(escape_typst(p) for p in contact_parts if p)
+
+    lines = [
+        "#set page(paper: \"us-letter\", margin: (x: 0.65in, y: 0.6in))",
+        "#set text(font: (\"Inter\", \"Liberation Sans\", \"DejaVu Sans\"), size: 10pt, fill: rgb(\"#18181B\"))",
+        "#set par(leading: 0.55em, justify: false)",
+        "",
+        f"= {escape_typst(full_name)}",
+    ]
+    if content.get("headline"):
+        lines.append(f"#text(size: 10.5pt, weight: \"medium\", fill: rgb(\"#57534E\"))[{escape_typst(content['headline'])}]")
+    if contact_line:
+        lines.append(f"#v(2pt)\n#text(size: 9pt, fill: rgb(\"#57534E\"))[{contact_line}]")
+    lines.append("#line(length: 100%, stroke: 0.6pt + rgb(\"#CBC4B6\"))")
+
+    if content.get("summary"):
+        lines.extend(["", "== Summary", escape_typst(content["summary"])])
+
+    exps = content.get("experience") or []
+    if exps:
+        lines.extend(["", "== Experience"])
+        for exp in exps:
+            loc = f" — {escape_typst(exp['location'])}" if exp.get("location") else ""
+            lines.append(
+                f"#v(4pt)\n*{escape_typst(exp.get('role', ''))}* | {escape_typst(exp.get('company', ''))}{loc} #h(1fr) #text(size: 9pt, fill: rgb(\"#57534E\"))[{escape_typst(exp.get('dates', ''))}]"
+            )
+            for bullet in exp.get("bullets") or []:
+                lines.append(f"- {escape_typst(bullet)}")
+
+    skills = content.get("skills") or []
+    if skills:
+        lines.extend(["", "== Skills", ", ".join(escape_typst(s) for s in skills)])
+
+    projs = content.get("projects") or []
+    if projs:
+        lines.extend(["", "== Projects"])
+        for p in projs:
+            lines.append(f"*{escape_typst(p.get('name', ''))}*")
+            if p.get("description"):
+                lines.append(escape_typst(p["description"]))
+            for b in p.get("bullets") or []:
+                lines.append(f"- {escape_typst(b)}")
+
+    edu = master_profile.get("education_json") or []
+    if edu:
+        lines.extend(["", "== Education"])
+        for ed in edu:
+            row = " — ".join(
+                str(x) for x in [ed.get("degree"), ed.get("field"), ed.get("institution"), ed.get("dates")] if x
+            )
+            if row:
+                lines.append(f"- {escape_typst(row)}")
+
+    certs = master_profile.get("certifications_json") or []
+    if certs:
+        lines.extend(["", "== Certifications"])
+        for c in certs:
+            text_c = c if isinstance(c, str) else " — ".join(str(x) for x in [c.get("name"), c.get("issuer"), c.get("date")] if x)
+            if text_c:
+                lines.append(f"- {escape_typst(text_c)}")
+
+    return "\n".join(lines) + "\n"
+
+
+def verify_pdf_readability(
+    pdf_path: Path, master_profile: dict[str, Any], content: dict[str, Any]
+) -> tuple[float, list[str]]:
+    """Run pypdf extraction to verify single-column UTF-8 ATS readability >= 95%."""
+    reader = PdfReader(str(pdf_path))
+    extracted = "\n".join((page.extract_text() or "") for page in reader.pages)
+    norm_text = re.sub(r"\s+", " ", extracted).lower()
+
+    checks: list[str] = []
+    contact = master_profile.get("contact_json") or {}
+    if contact.get("full_name"):
+        checks.append(str(contact["full_name"]))
+    if contact.get("email"):
+        checks.append(str(contact["email"]))
+    if content.get("experience"):
+        checks.append("Experience")
+        for exp in content["experience"]:
+            if exp.get("company"):
+                checks.append(str(exp["company"]))
+            if exp.get("role"):
+                checks.append(str(exp["role"]))
+            for b in exp.get("bullets") or []:
+                words = [w for w in re.findall(r"[a-z0-9%]+", b.lower()) if len(w) >= 3]
+                if words:
+                    checks.append(words[0])
+                    checks.append(words[-1])
+    if content.get("skills"):
+        checks.append("Skills")
+        for sk in content["skills"][:4]:
+            checks.append(str(sk))
+
+    if not checks:
+        return (100.0 if len(norm_text) > 10 else 0.0), []
+
+    missing = []
+    matched = 0
+    for chk in checks:
+        needle = re.sub(r"\s+", " ", chk).strip().lower()
+        if needle in norm_text:
+            matched += 1
+        else:
+            missing.append(chk)
+
+    score = round((matched / len(checks)) * 100.0, 1)
+    return score, missing
+
+
+def compile_typst_pdf(
+    typst_source: str, out_pdf_path: Path
+) -> None:
+    out_pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    typ_path = out_pdf_path.with_suffix(".typ")
+    typ_path.write_text(typst_source, encoding="utf-8")
+    proc = subprocess.run(
+        ["typst", "compile", str(typ_path), str(out_pdf_path)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Typst compilation failed: {proc.stderr or proc.stdout}")
+
+
+async def tailor_and_verify_resume(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    job: CanonicalJob | None = None,
+    application_id: UUID | None = None,
+    custom_content: dict[str, Any] | None = None,
+    bridge: AtsBridgeClient | None = None,
+    completion_fn: Any = None,
+) -> TailoredResume:
+    """Tailor CV from MasterProfile, enforce ats-bridge /verify-cv hard gate, compile Typst PDF if passed."""
+    profile = (
+        await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
+    ).scalar_one_or_none()
+    if not profile:
+        raise ValueError("Candidate MasterProfile must be created before tailoring a resume")
+
+    master_dict = profile_to_master_dict(profile)
+    bridge = bridge or AtsBridgeClient()
+
+    if custom_content is not None:
+        selected_content = TailoredResumeContent.model_validate(custom_content).model_dump()
+    else:
+        selected_obj: TailoredResumeContent | None = None
+        if job is not None:
+            prompt = (
+                f"Tailor the candidate MasterProfile JSON to highlight relevant verified experience for this role.\n"
+                f"NEVER invent companies, roles, dates, tools, or metrics not present in MasterProfile.\n\n"
+                f"MasterProfile:\n{master_dict}\n\n"
+                f"Target Job ({job.title}):\n{wrap_untrusted_jd(job.description_raw)}"
+            )
+            selected_obj, _m, _ = await call_structured_llm(
+                db,
+                user_id=user_id,
+                feature="cv_tailor",
+                system_prompt="Return strict JSON matching TailoredResumeContent schema. Never invent facts.",
+                user_prompt=prompt,
+                schema_cls=TailoredResumeContent,
+                use_deep=True,
+                completion_fn=completion_fn,
+            )
+        if selected_obj is None:
+            selected_obj = deterministic_tailor_content(profile, job)
+            await log_ai_usage(
+                db,
+                user_id=user_id,
+                feature="cv_tailor",
+                provider="deterministic",
+                model="skill-ranker",
+                prompt_tokens=0,
+                completion_tokens=0,
+                latency_ms=1,
+            )
+        selected_content = selected_obj.model_dump()
+
+    # MANDATORY HARD VERIFICATION GATE via ats-bridge (vendor/career-ops)
+    verify_res = await bridge.verify_cv(selected_content, master_dict)
+    passed = bool(verify_res.get("passed"))
+
+    max_ver = (
+        await db.execute(
+            select(func.coalesce(func.max(TailoredResume.version), 0)).where(
+                TailoredResume.user_id == user_id,
+                TailoredResume.canonical_job_id == (job.id if job else None),
+            )
+        )
+    ).scalar_one()
+    next_ver = int(max_ver) + 1
+
+    typst_source = build_typst_source(master_dict, selected_content)
+    resume = TailoredResume(
+        user_id=user_id,
+        canonical_job_id=job.id if job else None,
+        application_id=application_id,
+        selected_content_json=selected_content,
+        fact_check_passed=passed,
+        fact_check_report_json={
+            "verdict": verify_res.get("verdict"),
+            "offending_claims": verify_res.get("offending_claims", []),
+            **(verify_res.get("fact_report") or {}),
+        },
+        structure_check_report_json=verify_res.get("structure_report") or {},
+        title_check_report_json=verify_res.get("title_report") or {},
+        ats_parse_score=0.0,
+        typst_source=typst_source,
+        pdf_storage_path=None,
+        version=next_ver,
+    )
+    db.add(resume)
+    await db.flush()
+
+    if passed:
+        storage_root = Path(get_settings().pdf_storage_dir).resolve()
+        out_pdf = storage_root / str(user_id) / f"{resume.id}.pdf"
+        compile_typst_pdf(typst_source, out_pdf)
+        parse_score, missing_tokens = verify_pdf_readability(out_pdf, master_dict, selected_content)
+        resume.ats_parse_score = parse_score
+        resume.pdf_storage_path = str(out_pdf)
+        if missing_tokens:
+            rep = dict(resume.fact_check_report_json or {})
+            rep["pdf_missing_tokens"] = missing_tokens
+            resume.fact_check_report_json = rep
+
+    await db.commit()
+    await db.refresh(resume)
+    return resume

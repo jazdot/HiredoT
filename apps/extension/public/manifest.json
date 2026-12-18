@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "HiredoT — Hired On Time",
+  "version": "0.1.0",
+  "description": "1-click raw job capture and human-in-the-loop autofill (strictly stops before Submit).",
+  "permissions": ["activeTab", "storage", "scripting", "sidePanel"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],
+  "icons": {
+    "32": "icons/icon32.png",
+    "64": "icons/icon64.png",
+    "128": "icons/icon256.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "HiredoT Companion"
+  },
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.linkedin.com/jobs/*",
+        "*://*.naukri.com/*",
+        "*://*.bayt.com/*",
+        "*://boards.greenhouse.io/*",
+        "*://jobs.lever.co/*",
+        "*://jobs.ashbyhq.com/*",
+        "*://*.myworkdayjobs.com/*"
+      ],
+      "js": ["content.js"]
+    }
+  ]
+}

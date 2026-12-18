@@ -1,0 +1,32 @@
+/* HiredoT Custom C6 Design System — Editorial Precision, Zero Neon */
+:root {
+  --bg-canvas: #F4F1EA;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #ECE8DE;
+  --border-subtle: #E2DDD2;
+  --border-strong: #CBC4B6;
+  --ink-primary: #18181B;
+  --ink-secondary: #57534E;
+  --ink-muted: #857F77;
+  --accent-gold: #B8892D;
+  --accent-gold-soft: #F6EFE0;
+  --status-live: #1E6B4B;
+  --status-warn: #A6721B;
+  --status-danger: #B33A3A;
+}
+
+html.dark {
+  --bg-canvas: #121214;
+  --bg-surface: #18181B;
+  --bg-subtle: #222226;
+  --border-subtle: #2B2B30;
+  --border-strong: #3D3D45;
+  --ink-primary: #F4F1EA;
+  --ink-secondary: #C9C4BC;
+  --ink-muted: #9A948C;
+  --accent-gold: #D4A853;
+  --accent-gold-soft: #2C2618;
+  --status-live: #34A877;
+  --status-warn: #D4A853;
+  --status-danger: #E05A5A;
+}

@@ -1,0 +1,320 @@
+import React, { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Clock, ExternalLink, KanbanSquare, List, MessageSquare, X } from "lucide-react";
+import { api } from "../../api/client";
+import type { ApplicationDTO, ApplicationStage } from "../../api/types";
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  OptimisticIndicator,
+  SkeletonList,
+} from "../../components/ui";
+
+const STAGES: Array<{ id: ApplicationStage; label: string }> = [
+  { id: "saved", label: "Saved" },
+  { id: "evaluating", label: "Evaluating" },
+  { id: "ready", label: "Ready" },
+  { id: "applied", label: "Applied" },
+  { id: "assessment", label: "Assessment" },
+  { id: "interview", label: "Interview" },
+  { id: "offer", label: "Offer" },
+  { id: "rejected", label: "Rejected" },
+  { id: "ghosted", label: "Ghosted" },
+];
+
+export function PipelinePage() {
+  const qc = useQueryClient();
+  const [view, setView] = useState<"kanban" | "table">("kanban");
+  const [selectedApp, setSelectedApp] = useState<ApplicationDTO | null>(null);
+  const [notesDraft, setNotesDraft] = useState("");
+  const [dragId, setDragId] = useState<string | null>(null);
+
+  const { data: apps = [], isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["applications"],
+    queryFn: () => api.listApplications(),
+  });
+
+  const { data: events = [] } = useQuery({
+    queryKey: ["app-events", selectedApp?.id],
+    queryFn: () => api.listApplicationEvents(selectedApp!.id),
+    enabled: Boolean(selectedApp),
+  });
+
+  const moveMut = useMutation({
+    mutationFn: ({ id, stage, notes_md }: { id: string; stage?: ApplicationStage; notes_md?: string }) =>
+      api.updateApplication(id, { stage, notes_md }),
+    onMutate: async ({ id, stage }) => {
+      if (!stage) return;
+      await qc.cancelQueries({ queryKey: ["applications"] });
+      const prev = qc.getQueryData<ApplicationDTO[]>(["applications"]);
+      qc.setQueryData<ApplicationDTO[]>(["applications"], (old) =>
+        (old || []).map((a) => (a.id === id ? { ...a, stage } : a))
+      );
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) qc.setQueryData(["applications"], ctx.prev);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["applications"] });
+      if (selectedApp) qc.invalidateQueries({ queryKey: ["app-events", selectedApp.id] });
+    },
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-inkPrimary">Application Pipeline</h1>
+          <p className="text-xs text-inkSecondary">
+            Human-in-the-loop Kanban & stage audit trail with follow-up cadence.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <OptimisticIndicator active={moveMut.isPending} label="Saving stage..." />
+          <div className="inline-flex rounded-md border border-borderSubtle bg-surface p-0.5">
+            <button
+              type="button"
+              onClick={() => setView("kanban")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded ${
+                view === "kanban" ? "bg-subtle font-semibold text-inkPrimary" : "text-inkSecondary"
+              }`}
+            >
+              <KanbanSquare className="w-3.5 h-3.5" /> Kanban
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("table")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded ${
+                view === "table" ? "bg-subtle font-semibold text-inkPrimary" : "text-inkSecondary"
+              }`}
+            >
+              <List className="w-3.5 h-3.5" /> Table
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <SkeletonList count={4} />
+      ) : isError ? (
+        <ErrorState message={(error as Error).message} onRetry={() => refetch()} />
+      ) : apps.length === 0 ? (
+        <EmptyState
+          title="Pipeline is empty"
+          description="Save a role from the Live Feed or click + Add Job URL to start tracking your applications."
+        />
+      ) : view === "kanban" ? (
+        <div className="flex gap-3 overflow-x-auto pb-4">
+          {STAGES.map((st) => {
+            const colApps = apps.filter((a) => a.stage === st.id);
+            return (
+              <div
+                key={st.id}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragId) {
+                    moveMut.mutate({ id: dragId, stage: st.id });
+                    setDragId(null);
+                  }
+                }}
+                className="w-64 shrink-0 bg-subtle/60 border border-borderSubtle rounded-lg p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-semibold text-inkPrimary">{st.label}</span>
+                  <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-surface text-inkSecondary border border-borderSubtle">
+                    {colApps.length}
+                  </span>
+                </div>
+
+                <div className="space-y-2 min-h-[120px]">
+                  {colApps.map((a) => (
+                    <Card
+                      key={a.id}
+                      draggable
+                      onDragStart={() => setDragId(a.id)}
+                      className="p-3 space-y-2 cursor-grab active:cursor-grabbing hover:border-borderStrong"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-inkPrimary truncate">
+                            {a.job_title || "Role"}
+                          </p>
+                          <p className="text-[11px] text-inkSecondary truncate">
+                            {a.company_name || "Company"}
+                          </p>
+                        </div>
+                        {a.eval_score !== null && (
+                          <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-goldSoft text-gold">
+                            {Number(a.eval_score).toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+
+                      {a.silence_days_computed > 0 && (
+                        <p className="text-[11px] font-mono tabular-nums text-statusWarn flex items-center gap-1">
+                          <Clock className="w-3 h-3" /> No reply · {a.silence_days_computed}d
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between gap-1 pt-1 border-t border-borderSubtle">
+                        <select
+                          aria-label={`Stage for ${a.job_title}`}
+                          value={a.stage}
+                          onChange={(e) =>
+                            moveMut.mutate({ id: a.id, stage: e.target.value as ApplicationStage })
+                          }
+                          className="text-[11px] bg-canvas border border-borderSubtle rounded px-1.5 py-0.5 text-inkPrimary"
+                        >
+                          {STAGES.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedApp(a);
+                            setNotesDraft(a.notes_md || "");
+                          }}
+                          className="text-[11px] text-inkSecondary hover:text-inkPrimary inline-flex items-center gap-1"
+                        >
+                          <MessageSquare className="w-3 h-3" /> Details
+                        </button>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <Card className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-borderSubtle bg-subtle/50 text-inkSecondary">
+              <tr>
+                <th className="p-3 font-semibold">Role</th>
+                <th className="p-3 font-semibold">Company</th>
+                <th className="p-3 font-semibold">Stage</th>
+                <th className="p-3 font-semibold">Fit</th>
+                <th className="p-3 font-semibold">Silence</th>
+                <th className="p-3 font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-borderSubtle">
+              {apps.map((a) => (
+                <tr key={a.id} className="hover:bg-subtle/40">
+                  <td className="p-3 font-medium text-inkPrimary">{a.job_title || "Role"}</td>
+                  <td className="p-3 text-inkSecondary">{a.company_name || "Company"}</td>
+                  <td className="p-3">
+                    <select
+                      value={a.stage}
+                      onChange={(e) =>
+                        moveMut.mutate({ id: a.id, stage: e.target.value as ApplicationStage })
+                      }
+                      className="text-xs bg-canvas border border-borderSubtle rounded px-2 py-1"
+                    >
+                      {STAGES.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="p-3 font-mono tabular-nums">
+                    {a.eval_score !== null ? Number(a.eval_score).toFixed(1) : "—"}
+                  </td>
+                  <td className="p-3 font-mono tabular-nums">
+                    {a.silence_days_computed > 0 ? `${a.silence_days_computed}d` : "—"}
+                  </td>
+                  <td className="p-3 flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setSelectedApp(a);
+                        setNotesDraft(a.notes_md || "");
+                      }}
+                    >
+                      Timeline
+                    </Button>
+                    {a.direct_apply_url && (
+                      <a
+                        href={a.direct_apply_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-inkSecondary hover:text-inkPrimary"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {selectedApp && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex justify-end" onClick={() => setSelectedApp(null)}>
+          <div
+            className="w-full max-w-md bg-canvas h-full overflow-y-auto border-l border-borderSubtle p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-borderSubtle pb-3">
+              <div>
+                <h2 className="text-base font-bold text-inkPrimary">{selectedApp.job_title}</h2>
+                <p className="text-xs text-inkSecondary">{selectedApp.company_name}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedApp(null)}>
+                <X className="w-4 h-4 text-inkSecondary" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-inkPrimary">Notes</label>
+              <textarea
+                rows={4}
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                className="w-full p-2.5 text-xs bg-surface border border-borderStrong rounded-md"
+              />
+              <Button
+                size="sm"
+                onClick={() => moveMut.mutate({ id: selectedApp.id, notes_md: notesDraft })}
+              >
+                Save Notes
+              </Button>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-inkSecondary">
+                Stage Audit History
+              </h3>
+              <div className="space-y-2">
+                {events.map((ev) => (
+                  <Card key={ev.id} className="p-2.5 text-xs flex items-center justify-between">
+                    <span>
+                      {ev.from_stage ? `${ev.from_stage} → ` : ""}
+                      <strong>{ev.to_stage}</strong>{" "}
+                      <span className="text-inkSecondary">({ev.trigger})</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-inkSecondary tabular-nums">
+                      {new Date(ev.created_at).toLocaleDateString()}
+                    </span>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <title>HiredoT Android Round Icon</title>
+  <circle cx="50" cy="50" r="50" fill="#F4F1EA"/>
+  <g transform="translate(11, 11) scale(0.78)">
+  <path d="M 36.5 29 V 21.5 C 36.5 17.5 39.5 15 43.5 15 H 56.5 C 60.5 15 63.5 17.5 63.5 21.5 V 29" fill="none" stroke="#18181B" stroke-width="7.6" stroke-linecap="round"/>
+  <rect x="12" y="28" width="76" height="56" rx="15" fill="#18181B"/>
+  <circle cx="50" cy="56" r="19.5" fill="#F4F1EA"/>
+  <path d="M 50 43.5 V 56 L 58.833 61.100" fill="none" stroke="#18181B" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50" cy="56" r="5.2" fill="#B8892D"/>
+  </g>
+</svg>
