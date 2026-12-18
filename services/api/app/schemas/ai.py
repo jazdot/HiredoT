@@ -116,6 +116,10 @@ class JobEvaluationOut(BaseModel):
     updated_at: datetime
 
 
+class GenerateDraftAnswersRequest(BaseModel):
+    use_deep: bool = False
+
+
 class GambitPitchRequest(BaseModel):
     company_id: UUID
     signals_text: str = Field(default="Hiring backend & AI infrastructure engineers")

@@ -15,6 +15,7 @@ from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
 from app.ingestion.liveness import check_and_update_job_liveness, dispatch_first_mover_alerts
 from app.models.auth import User
 from app.ai.llm_router import generate_embedding, generate_embeddings_batch
+from app.ai.calibration import build_job_embedding_text
 from app.ai.pipeline import _profile_to_text
 from app.models.jobs import CanonicalJob, Company, IngestionRun
 from app.models.profile import CandidateProfile
@@ -460,7 +461,7 @@ async def capture_job(
     db: AsyncSession = Depends(get_db),
 ) -> JobCaptureResponse:
     job_emb = await generate_embedding(
-        db, user.id, f"{payload.title}\n{(payload.description_raw or payload.title)[:750]}"
+        db, user.id, build_job_embedding_text(payload.title, payload.work_mode, payload.location_raw, payload.description_raw)
     )
     res = await upsert_canonical_job(
         db,

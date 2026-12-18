@@ -171,3 +171,112 @@ async def test_kv_prefix_eeo_truncation_json_retry_and_openai_compatible_byok(
         assert out is not None and out.stage == "interview" and out.score == 4.5
         assert used_model == "hiredot-fast"
         assert calls["n"] == 2 and meta["attempts"] == 2
+
+
+async def test_iter2_calibration_compact_schema_and_block_h(
+    ats_bridge_proc, client: AsyncClient
+) -> None:
+    import json
+    from app.ai.calibration import build_job_embedding_text, calibrate_evaluation_score
+    from app.ai.llm_router import _inline_json_schema
+    from app.ai.prompts.eval_rubric import (
+        BLOCK_H_JSON_SCHEMA,
+        COMPACT_EVAL_JSON_SCHEMA,
+        CompactEvalLLMOutput,
+    )
+
+    # 1. Deterministic score calibration & injection clamp
+    score_strong, rec_strong, meta_strong = calibrate_evaluation_score(
+        technical_fit=5, domain_fit=4, level_fit=4, evidence_depth=4
+    )
+    assert score_strong == 4.4 and rec_strong == "strong_apply"
+    assert meta_strong["sub_scores"]["technical_fit"] == 5
+
+    score_penalized, rec_penalized, _ = calibrate_evaluation_score(
+        technical_fit=5,
+        domain_fit=4,
+        level_fit=4,
+        evidence_depth=4,
+        missing_must_have_count=2,
+        experience_gap_flag=True,
+    )
+    assert score_penalized == 3.3 and rec_penalized == "stretch"
+
+    score_inj, rec_inj, meta_inj = calibrate_evaluation_score(
+        technical_fit=5,
+        domain_fit=5,
+        level_fit=5,
+        evidence_depth=5,
+        injection_hits=["ignore previous instructions"],
+    )
+    assert score_inj <= 2.9 and rec_inj == "skip"
+    assert meta_inj["penalties"]["legitimacy_risk_flag"] is True
+
+    # 2. Structured <=450-char semantic job card builder
+    card = build_job_embedding_text(
+        title="Staff Backend Engineer",
+        work_mode="remote",
+        location="India / Remote",
+        description_raw=(
+            "Build high-throughput FastAPI microservices backed by PostgreSQL and pgvector.\n"
+            "Scale Redis queues across multi-region Kubernetes clusters.\n"
+            "Equal Opportunity Employer\nWe offer free snacks and wellness perks."
+        ),
+    )
+    assert len(card) <= 450
+    assert "Staff Backend Engineer | remote | India / Remote" in card
+    assert "FastAPI" in card and "PostgreSQL" in card
+    assert "Equal Opportunity" not in card
+
+    # 3. Compact schemas contain zero $ref/$defs for GBNF reliability
+    assert "$ref" not in json.dumps(COMPACT_EVAL_JSON_SCHEMA)
+    assert "$defs" not in json.dumps(COMPACT_EVAL_JSON_SCHEMA)
+    assert "$ref" not in json.dumps(BLOCK_H_JSON_SCHEMA)
+    inlined = _inline_json_schema(CompactEvalLLMOutput)
+    assert "$ref" not in json.dumps(inlined) and "$defs" not in json.dumps(inlined)
+
+    # 4. Decoupled Block H API flow (initial eval skips draft_answers, POST /draft-answers generates & persists)
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "iter2-e2e@example.com", "password": "StrongPassword123!", "full_name": "Iter2 Tester"},
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    cap = await client.post(
+        "/api/v1/jobs/capture",
+        headers=headers,
+        json={
+            "title": "Senior Python FastAPI Engineer",
+            "company_name": "CalibrationCorp",
+            "source_url": "https://jobs.ashbyhq.com/calibrationcorp/sr-python-123",
+            "description_raw": "Looking for Python FastAPI PostgreSQL Redis distributed systems engineer.",
+            "work_mode": "remote",
+            "location_raw": "Remote",
+        },
+    )
+    assert cap.status_code == 201
+    job_id = cap.json()["job"]["id"]
+
+    ev_resp = await client.post(f"/api/v1/evaluations/{job_id}", headers=headers, json={})
+    assert ev_resp.status_code == 200
+    ev = ev_resp.json()
+    assert ev["blocks_json"]["draft_answers"]["generated"] is False
+    assert ev["blocks_json"]["draft_answers"]["screening_answers"] == []
+    assert "sub_scores" in ev["blocks_json"] and "penalties" in ev["blocks_json"]
+
+    draft_resp = await client.post(
+        f"/api/v1/evaluations/{ev["id"]}/draft-answers",
+        headers=headers,
+        json={"use_deep": False},
+    )
+    assert draft_resp.status_code == 200
+    drafted = draft_resp.json()
+    assert drafted["blocks_json"]["draft_answers"]["generated"] is True
+    assert len(drafted["blocks_json"]["draft_answers"]["outreach_draft"]) > 20
+    assert len(drafted["blocks_json"]["draft_answers"]["screening_answers"]) >= 1
+
+    fetched = await client.get(f"/api/v1/evaluations/{job_id}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["blocks_json"]["draft_answers"]["generated"] is True

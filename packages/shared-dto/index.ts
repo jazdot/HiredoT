@@ -166,6 +166,18 @@ export interface JobEvaluationDTO {
   overall_score: number;
   recommendation: "strong_apply" | "stretch" | "skip";
   blocks_json: {
+    sub_scores?: {
+      technical_fit: number;
+      domain_fit: number;
+      level_fit: number;
+      evidence_depth: number;
+    };
+    penalties?: {
+      missing_must_have_count: number;
+      experience_gap_flag: boolean;
+      legitimacy_risk_flag: boolean;
+      total_penalty?: number;
+    };
     role_summary: {
       archetype: string;
       real_scope: string;

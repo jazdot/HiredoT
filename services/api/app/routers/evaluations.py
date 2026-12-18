@@ -7,13 +7,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.pipeline import evaluate_job_for_user, generate_gambit_pitch
+from app.ai.pipeline import evaluate_job_for_user, generate_draft_answers_for_evaluation, generate_gambit_pitch
 from app.core.database import get_db
 from app.core.security import get_current_user, require_scopes
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company
 from app.models.pipeline import JobEvaluation
-from app.schemas.ai import EvaluateJobRequest, GambitPitchRequest, JobEvaluationOut
+from app.schemas.ai import EvaluateJobRequest, GambitPitchRequest, GenerateDraftAnswersRequest, JobEvaluationOut
 from app.workers.tasks import get_ai_task_state, enqueue_ai_task, set_ai_task_state
 
 router = APIRouter(prefix="/api/v1/evaluations", tags=["evaluations"])
@@ -147,3 +147,62 @@ async def run_evaluation(
         use_deep=req.use_deep,
     )
     return JobEvaluationOut.model_validate(ev)
+
+
+@router.post("/{evaluation_id}/draft-answers", response_model=JobEvaluationOut)
+async def create_draft_answers(
+    evaluation_id: UUID,
+    payload: GenerateDraftAnswersRequest | None = None,
+    async_mode: bool = Query(default=False),
+    user: User = Depends(require_scopes("evaluations:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    ev = (
+        await db.execute(
+            select(JobEvaluation).where(
+                JobEvaluation.id == evaluation_id,
+                JobEvaluation.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not ev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation not found")
+    req = payload or GenerateDraftAnswersRequest()
+
+    if async_mode:
+        task_id = str(uuid4())
+        await set_ai_task_state(
+            task_id,
+            {
+                "task_id": task_id,
+                "user_id": str(user.id),
+                "evaluation_id": str(ev.id),
+                "status": "queued",
+                "stage": "Queued for Block H draft generation...",
+                "started_at": time.time(),
+            },
+        )
+        await enqueue_ai_task(
+            "task_generate_draft_answers",
+            task_id,
+            str(user.id),
+            str(ev.id),
+            req.use_deep,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "task_id": task_id,
+                "status": "queued",
+                "stage": "Queued for Block H draft generation...",
+                "poll_url": f"/api/v1/evaluations/tasks/{task_id}",
+            },
+        )
+
+    updated = await generate_draft_answers_for_evaluation(
+        db,
+        user_id=user.id,
+        eval_id=ev.id,
+        use_deep=req.use_deep,
+    )
+    return JobEvaluationOut.model_validate(updated)

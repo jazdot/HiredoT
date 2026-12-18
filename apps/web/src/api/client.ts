@@ -166,6 +166,33 @@ export const api = {
       if (st.status === "failed") throw new ApiError(502, st.error || "Evaluation failed");
     }
   },
+  generateDraftAnswers: async (
+    evaluationId: string,
+    body: { use_deep?: boolean; onProgress?: (stage: string, elapsedMs: number) => void } = {}
+  ): Promise<JobEvaluationDTO> => {
+    const { onProgress, ...payload } = body;
+    const initResp = await rawRequest<
+      JobEvaluationDTO | { task_id: string; status: string; stage: string; poll_url: string }
+    >(`/api/v1/evaluations/${evaluationId}/draft-answers?async_mode=true`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!("task_id" in initResp)) return initResp;
+    onProgress?.(initResp.stage || "Queued...", 0);
+    while (true) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const st = await rawRequest<{
+        status: string;
+        stage: string;
+        elapsed_ms: number;
+        evaluation?: JobEvaluationDTO | null;
+        error?: string | null;
+      }>(initResp.poll_url);
+      onProgress?.(st.stage, st.elapsed_ms);
+      if (st.status === "completed" && st.evaluation) return st.evaluation;
+      if (st.status === "failed") throw new ApiError(502, st.error || "Draft generation failed");
+    }
+  },
   gambitPitch: (body: { company_id: string; signals_text: string; use_deep?: boolean }) =>
     rawRequest<{
       subject: string;

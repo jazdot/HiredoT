@@ -9,7 +9,7 @@ from arq.connections import ArqRedis, RedisSettings
 from arq.cron import cron
 from sqlalchemy import select
 
-from app.ai.pipeline import evaluate_job_for_user
+from app.ai.pipeline import evaluate_job_for_user, generate_draft_answers_for_evaluation
 from app.core.config import get_settings
 from app.core.database import get_session_factory
 from app.core.rate_limit import get_redis
@@ -84,6 +84,49 @@ async def task_evaluate_job(
                 force_override=force_override,
                 override_reason=override_reason,
                 force_draft=force_draft,
+                use_deep=use_deep,
+            )
+            serialized = JobEvaluationOut.model_validate(ev).model_dump(mode="json")
+            await set_ai_task_state(
+                task_id,
+                {
+                    "status": "completed",
+                    "stage": "Completed",
+                    "evaluation": serialized,
+                    "finished_at": time.time(),
+                },
+            )
+            return {"status": "completed", "evaluation_id": str(ev.id)}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
+async def task_generate_draft_answers(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    evaluation_id: str,
+    use_deep: bool = False,
+) -> dict:
+    lane_label = "hiredot-deep" if use_deep else "hiredot-fast"
+    await set_ai_task_state(
+        task_id,
+        {
+            "status": "running",
+            "stage": f"Generating Block H draft answers ({lane_label})...",
+        },
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            ev = await generate_draft_answers_for_evaluation(
+                db,
+                user_id=UUID(user_id),
+                eval_id=UUID(evaluation_id),
                 use_deep=use_deep,
             )
             serialized = JobEvaluationOut.model_validate(ev).model_dump(mode="json")
@@ -270,6 +313,7 @@ async def task_sweep_liveness(ctx: dict) -> dict:
 class WorkerSettings:
     functions = [
         task_evaluate_job,
+        task_generate_draft_answers,
         task_tailor_resume,
         task_poll_ats_watchlists,
         task_scrape_jobspy_boards,

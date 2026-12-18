@@ -1,4 +1,4 @@
-"""BYOK Multi-Provider LiteLLM Router with Redis slot semaphore, self-healing JSON retry, embeddings, and cost logging."""
+"""BYOK Multi-Provider LiteLLM Router with Redis slot semaphore, GBNF json_schema enforcement, and cost logging."""
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -36,10 +36,11 @@ FALLBACK_COST_PER_1K = {
 }
 
 FEATURE_GENERATION_DEFAULTS: dict[str, tuple[float, int]] = {
-    "email_parse": (0.0, 256),
-    "eval_8block": (0.1, 900),
+    "email_parse": (0.0, 200),
+    "eval_8block": (0.1, 480),
+    "draft_answers": (0.2, 420),
     "cv_tailor": (0.1, 750),
-    "gambit_pitch": (0.1, 750),
+    "gambit_pitch": (0.1, 450),
 }
 
 _SLOT_LOCK_KEY = "hiredot:llm:slot_lock"
@@ -134,6 +135,31 @@ def _extract_json_str(raw: str) -> str:
     return text
 
 
+def _inline_json_schema(schema_cls: type[BaseModel]) -> dict[str, Any]:
+    """Expand Pydantic JSON Schema removing $defs/$ref so llama.cpp GBNF compiles reliably."""
+    raw = schema_cls.model_json_schema()
+    defs = raw.pop("$defs", {})
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                ref_name = node["$ref"].split("/")[-1]
+                return resolve(dict(defs.get(ref_name, {})))
+            out: dict[str, Any] = {}
+            for k, v in node.items():
+                if k in ("title", "default"):
+                    continue
+                out[k] = resolve(v)
+            if out.get("type") == "object" and "additionalProperties" not in out and "properties" in out:
+                out["additionalProperties"] = False
+            return out
+        if isinstance(node, list):
+            return [resolve(x) for x in node]
+        return node
+
+    return resolve(raw)
+
+
 @asynccontextmanager
 async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0) -> AsyncIterator[None]:
     """Distributed Redis concurrency=1 mutex protecting shared 3GPP/DoTrade slots on llm-server."""
@@ -153,7 +179,6 @@ async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0)
                 break
             await asyncio.sleep(0.5)
     except Exception:
-        # Never block callers if Redis is absent in isolated unit environments
         yield
         return
 
@@ -277,8 +302,10 @@ async def generate_embeddings_batch(
     db: AsyncSession,
     user_id: UUID,
     texts: list[str],
+    *,
+    batch_size: int = 16,
 ) -> tuple[list[list[float]], str]:
-    """Generate 768-dim embeddings in chunks of <=32 via OpenAI-compatible gateway or LiteLLM, with fallback."""
+    """Generate 768-dim embeddings in chunks (default 16 for ONNX INT8 :8005) with fallback."""
     if not texts:
         return [], "none"
     cfg = await resolve_user_llm_config(db, user_id)
@@ -292,14 +319,15 @@ async def generate_embeddings_batch(
     start = time.perf_counter()
     vectors: list[list[float]] = []
     total_prompt_tokens = 0
+    step = max(1, min(32, int(batch_size)))
     try:
-        for i in range(0, len(texts), 4):
-            chunk = [t[:800] if (t and t.strip()) else "empty" for t in texts[i : i + 32]]
+        for i in range(0, len(texts), step):
+            chunk = [t[:1200] if (t and t.strip()) else "empty" for t in texts[i : i + step]]
             if cfg.provider == "openai_compatible" and cfg.base_url:
                 headers = {"X-Client-App": "hiredot"}
                 if cfg.api_key:
                     headers["Authorization"] = f"Bearer {cfg.api_key}"
-                async with httpx.AsyncClient(timeout=120.0) as client:
+                async with httpx.AsyncClient(timeout=60.0) as client:
                     resp = await client.post(
                         f"{cfg.base_url.rstrip('/')}/embeddings",
                         headers=headers,
@@ -369,18 +397,19 @@ async def call_structured_llm(
     system_prompt: str,
     user_prompt: str,
     schema_cls: type[T],
+    json_schema: dict[str, Any] | None = None,
     use_deep: bool = False,
     temperature: float | None = None,
     max_tokens: int | None = None,
     completion_fn: Any = None,
 ) -> tuple[T | None, str, dict]:
-    """Invoke LiteLLM with Redis fairness lock, rag_mode=off defense, 1 self-healing JSON retry, and token logging."""
+    """Invoke LiteLLM with Redis fairness lock, rag_mode=off, GBNF json_schema, and 1 self-healing retry."""
     settings = get_settings()
     cfg = await resolve_user_llm_config(db, user_id)
     await check_monthly_budget(db, user_id, cfg.monthly_budget_usd)
 
     selected_model = cfg.model_deep if use_deep else cfg.model_fast
-    default_temp, default_max_tok = FEATURE_GENERATION_DEFAULTS.get(feature, (0.1, 900))
+    default_temp, default_max_tok = FEATURE_GENERATION_DEFAULTS.get(feature, (0.1, 480))
     temp = default_temp if temperature is None else temperature
     max_tok = default_max_tok if max_tokens is None else max_tokens
 
@@ -389,6 +418,19 @@ async def call_structured_llm(
             return None, "deterministic_fallback", {"fallback": "deterministic_provider"}
         if not cfg.api_key and cfg.provider not in ("ollama",):
             return None, "deterministic_fallback", {"fallback": "no_api_key"}
+
+    effective_schema = json_schema if json_schema is not None else _inline_json_schema(schema_cls)
+    if cfg.provider in ("openai", "openai_compatible", "openrouter"):
+        response_format: dict[str, Any] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_cls.__name__,
+                "strict": True,
+                "schema": effective_schema,
+            },
+        }
+    else:
+        response_format = {"type": "json_object"}
 
     start = time.perf_counter()
     total_pt = 0
@@ -406,7 +448,6 @@ async def call_structured_llm(
             last_raw = ""
             for attempt in range(2):
                 attempts = attempt + 1
-                # Self-healing retry uses fast lane to minimize latency
                 attempt_model = selected_model if attempt == 0 else cfg.model_fast
                 current_model = attempt_model
                 kwargs: dict[str, Any] = {
@@ -414,7 +455,7 @@ async def call_structured_llm(
                     "messages": messages,
                     "temperature": temp if attempt == 0 else 0.0,
                     "max_tokens": max_tok,
-                    "response_format": {"type": "json_object"},
+                    "response_format": response_format,
                 }
                 if completion_fn is None:
                     kwargs["timeout"] = settings.llm_request_timeout_seconds

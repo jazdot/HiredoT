@@ -74,7 +74,11 @@ test.describe("HiredoT End-to-End Verification (Gate 8)", () => {
     await expect(page.getByText("A. Role & Domain Summary")).toBeVisible({ timeout: 240000 });
     await expect(page.getByText("hiredot-fast").first()).toBeVisible();
     await expect(page.getByText("B. Requirement Match & Gap Mitigation")).toBeVisible();
+    await expect(page.getByTestId("eval-subscores")).toBeVisible();
+    await expect(page.getByTestId("eval-subscores")).toContainText("Technical (40%)");
     await expect(page.getByText("G. Legitimacy & Risk Audit")).toBeVisible();
+    await page.getByTestId("generate-draft-answers-btn").click();
+    await expect(page.getByRole("button", { name: "Regenerate Draft Answers" })).toBeVisible({ timeout: 240000 });
     await page.getByLabel("Close evaluation drawer").click();
 
     // 4. Studio: Fact-Check Block Gate + Valid Typst PDF + MasterProfile + STAR Bank

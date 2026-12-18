@@ -18,8 +18,9 @@ export function EvaluationDrawer({
   const [overrideReason, setOverrideReason] = useState("");
   const [useDeepEval, setUseDeepEval] = useState(false);
   const [evalProgress, setEvalProgress] = useState<{ stage: string; elapsedMs: number } | null>(null);
+  const [draftProgress, setDraftProgress] = useState<{ stage: string; elapsedMs: number } | null>(null);
 
-  const { data: evalList = [], isLoading, isError, error } = useQuery({
+  const { data: evalList = [], isLoading, error } = useQuery({
     queryKey: ["evaluations"],
     queryFn: api.listEvaluations,
     enabled: Boolean(job),
@@ -43,9 +44,27 @@ export function EvaluationDrawer({
     onError: () => setEvalProgress(null),
   });
 
+  const draftMut = useMutation({
+    mutationFn: () => {
+      setDraftProgress({ stage: "Queued for Block H draft generation...", elapsedMs: 0 });
+      return api.generateDraftAnswers(ev!.id, {
+        use_deep: useDeepEval,
+        onProgress: (stage, elapsedMs) => setDraftProgress({ stage, elapsedMs }),
+      });
+    },
+    onSuccess: () => {
+      setDraftProgress(null);
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
+      qc.invalidateQueries({ queryKey: ["ai-usage"] });
+    },
+    onError: () => setDraftProgress(null),
+  });
+
   if (!job) return null;
 
   const blocks = ev?.blocks_json;
+  const subScores = blocks?.sub_scores;
+  const penalties = blocks?.penalties;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex justify-end" onClick={onClose}>
@@ -125,7 +144,7 @@ export function EvaluationDrawer({
           <Card className="p-4 space-y-2">
             <p className="text-sm font-medium text-inkPrimary">Not yet evaluated</p>
             <p className="text-xs text-inkSecondary">
-              Click <strong>Run 8-Block Eval</strong> to run Stage-1 vector triage + A–H analysis and fresh liveness check.
+              Click <strong>Run 8-Block Eval</strong> to run Stage-1 vector triage + A–G calibrated analysis and fresh liveness check.
               {(error as Error)?.message ? "" : ""}
             </p>
           </Card>
@@ -133,40 +152,86 @@ export function EvaluationDrawer({
 
         {ev && blocks && (
           <div className="space-y-3">
-            {/* Score Summary Card */}
-            <Card className="p-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-inkSecondary font-semibold">
-                  8-Block Fit Score
-                </p>
-                <div className="flex items-baseline gap-2.5 mt-1">
-                  <span
-                    className={`text-2xl font-mono font-bold tabular-nums ${
-                      ev.overall_score >= 4.0 ? "text-gold" : "text-inkPrimary"
-                    }`}
-                  >
-                    {Number(ev.overall_score).toFixed(1)} / 5.0
-                  </span>
-                  <span className="px-2 py-0.5 text-xs font-mono rounded bg-goldSoft text-gold uppercase">
-                    {ev.recommendation.replace("_", " ")}
-                  </span>
+            {/* Calibrated Score Summary + 4 Sub-Score Mini-Bars */}
+            <Card className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-[11px] uppercase tracking-wider text-inkSecondary font-semibold">
+                    Calibrated Fit Score
+                  </p>
+                  <div className="flex items-baseline gap-2.5 mt-1">
+                    <span
+                      className={`text-2xl font-mono font-bold tabular-nums ${
+                        ev.overall_score >= 4.0 ? "text-gold" : "text-inkPrimary"
+                      }`}
+                    >
+                      {Number(ev.overall_score).toFixed(1)} / 5.0
+                    </span>
+                    <span className="px-2 py-0.5 text-xs font-mono rounded bg-goldSoft text-[#7A5714] dark:text-gold uppercase">
+                      {ev.recommendation.replace("_", " ")}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right text-xs font-mono tabular-nums text-inkSecondary">
+                  <div>Stage-1 Vector: {(ev.stage1_vector_score * 100).toFixed(0)}%</div>
+                  <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                    <span>Model:</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                        ev.model_used.includes("fallback")
+                          ? "bg-statusWarn/15 text-statusWarn border border-statusWarn/40"
+                          : "bg-goldSoft text-[#7A5714] dark:text-gold border border-gold/40"
+                      }`}
+                    >
+                      {ev.model_used}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <div className="text-right text-xs font-mono tabular-nums text-inkSecondary">
-                <div>Stage-1 Vector: {(ev.stage1_vector_score * 100).toFixed(0)}%</div>
-                <div className="flex items-center justify-end gap-1.5 mt-0.5">
-                  <span>Model:</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded font-semibold ${
-                      ev.model_used.includes("fallback")
-                        ? "bg-statusWarn/15 text-statusWarn border border-statusWarn/40"
-                        : "bg-goldSoft text-[#7A5714] dark:text-gold border border-gold/40"
-                    }`}
-                  >
-                    {ev.model_used}
-                  </span>
+
+              {subScores && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-borderSubtle" data-testid="eval-subscores">
+                  {[
+                    { key: "technical_fit", label: "Technical (40%)", val: subScores.technical_fit },
+                    { key: "domain_fit", label: "Domain (25%)", val: subScores.domain_fit },
+                    { key: "level_fit", label: "Level (20%)", val: subScores.level_fit },
+                    { key: "evidence_depth", label: "Evidence (15%)", val: subScores.evidence_depth },
+                  ].map((s) => (
+                    <div key={s.key} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                        <span className="text-inkSecondary">{s.label}</span>
+                        <span className="font-semibold text-inkPrimary">{s.val}/5</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded bg-subtle overflow-hidden">
+                        <div
+                          className="h-full bg-gold rounded transition-all"
+                          style={{ width: `${Math.max(10, Math.min(100, (s.val / 5) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              )}
+
+              {penalties && (penalties.missing_must_have_count > 0 || penalties.experience_gap_flag || penalties.legitimacy_risk_flag) && (
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono tabular-nums text-statusWarn pt-1">
+                  {penalties.missing_must_have_count > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-statusWarn/10 border border-statusWarn/30">
+                      Missing Must-Haves: {penalties.missing_must_have_count} (-{(0.35 * Math.min(penalties.missing_must_have_count, 3)).toFixed(2)})
+                    </span>
+                  )}
+                  {penalties.experience_gap_flag && (
+                    <span className="px-2 py-0.5 rounded bg-statusWarn/10 border border-statusWarn/30">
+                      Experience Gap (-0.40)
+                    </span>
+                  )}
+                  {penalties.legitimacy_risk_flag && (
+                    <span className="px-2 py-0.5 rounded bg-statusWarn/10 border border-statusWarn/30">
+                      Legitimacy Risk (-0.30)
+                    </span>
+                  )}
+                </div>
+              )}
             </Card>
 
             {!ev.stage1_passed && (
@@ -231,6 +296,16 @@ export function EvaluationDrawer({
                   <li key={i}>{b}</li>
                 ))}
               </ul>
+              {blocks.star_prep.recommended_prompts.length > 0 && (
+                <div className="pt-1 border-t border-borderSubtle">
+                  <p className="font-semibold text-inkPrimary mb-1">STAR Prompts</p>
+                  <ul className="list-disc pl-4 text-inkSecondary space-y-1">
+                    {blocks.star_prep.recommended_prompts.map((p, i) => (
+                      <li key={i}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </Card>
 
             {/* Block G Legitimacy */}
@@ -254,29 +329,54 @@ export function EvaluationDrawer({
               ))}
             </Card>
 
-            {/* Block H Conditional Drafts */}
-            <Card className="p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-inkPrimary">H. Human-Editable Outreach Draft</h3>
-                {!blocks.draft_answers.generated && (
+            {/* Block H On-Demand Drafts */}
+            <Card className="p-4 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-inkPrimary">H. Human-Editable Outreach &amp; Q&amp;A Drafts</h3>
+                <div className="flex items-center gap-2">
+                  <OptimisticIndicator
+                    active={draftMut.isPending}
+                    label={
+                      draftProgress
+                        ? `${Math.round(draftProgress.elapsedMs / 1000)}s · ${draftProgress.stage}`
+                        : "Drafting..."
+                    }
+                  />
                   <Button
                     size="sm"
                     variant="gold"
-                    onClick={() => evalMut.mutate({ force_override: true, force_draft: true })}
+                    data-testid="generate-draft-answers-btn"
+                    onClick={() => draftMut.mutate()}
+                    disabled={draftMut.isPending}
                   >
-                    Override & Draft
+                    {blocks.draft_answers.generated ? "Regenerate Draft Answers" : "Generate Draft Answers"}
                   </Button>
-                )}
+                </div>
               </div>
               {blocks.draft_answers.generated ? (
-                <textarea
-                  readOnly
-                  rows={4}
-                  value={blocks.draft_answers.outreach_draft || ""}
-                  className="w-full p-2.5 rounded bg-canvas border border-borderSubtle text-inkPrimary font-sans text-xs"
-                />
+                <div className="space-y-2.5">
+                  <textarea
+                    readOnly
+                    rows={4}
+                    value={blocks.draft_answers.outreach_draft || ""}
+                    className="w-full p-2.5 rounded bg-canvas border border-borderSubtle text-inkPrimary font-sans text-xs"
+                  />
+                  {blocks.draft_answers.screening_answers?.length > 0 && (
+                    <div className="space-y-1.5">
+                      {blocks.draft_answers.screening_answers.map((qa, qi) => (
+                        <div key={qi} className="p-2.5 rounded bg-canvas border border-borderSubtle space-y-1">
+                          <p className="font-semibold text-inkPrimary">Q: {qa.question}</p>
+                          <p className="text-inkSecondary">{qa.answer}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[11px] font-mono text-inkSecondary">{blocks.draft_answers.reason}</p>
+                </div>
               ) : (
-                <p className="text-inkSecondary">{blocks.draft_answers.reason}</p>
+                <p className="text-inkSecondary">
+                  {blocks.draft_answers.reason || "On-demand only (saves Stage-2 tokens). Click Generate Draft Answers above."}
+                </p>
               )}
             </Card>
           </div>

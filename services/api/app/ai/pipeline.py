@@ -1,6 +1,7 @@
-"""3-Stage Zero-Waste AI Pipeline: Stage-1 Triage (gte-modernbert-base), Stage-2 8-Block Eval, Gambit Drafts."""
+"""3-Stage Zero-Waste AI Pipeline: Stage-1 Vector Triage, Calibrated Compact Eval (A-G), On-Demand Block H."""
 from dataclasses import dataclass
 from decimal import Decimal
+import json
 import re
 from typing import Any
 from uuid import UUID
@@ -8,7 +9,9 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
+from app.ai.calibration import build_job_embedding_text, calibrate_evaluation_score
 from app.ai.llm_router import (
     call_structured_llm,
     cosine_similarity,
@@ -16,12 +19,17 @@ from app.ai.llm_router import (
     log_ai_usage,
 )
 from app.ai.prompts.eval_rubric import (
+    BLOCK_H_DRAFT_SYSTEM_PROMPT,
+    BLOCK_H_JSON_SCHEMA,
+    COMPACT_EVAL_JSON_SCHEMA,
     EVAL_SYSTEM_PROMPT,
     CompBenchmarkBlock,
+    CompactEvalLLMOutput,
     DraftAnswersBlock,
     EightBlockEvaluationOutput,
     LegitimacySignalsBlock,
     LevelStrategyBlock,
+    OnDemandDraftAnswersOutput,
     RequirementGapItem,
     RoleSummaryBlock,
     StarPrepBlock,
@@ -45,22 +53,23 @@ class Stage1TriageResult:
     passed: bool
     vector_score: float
     reject_reasons: list[str]
+    has_exp_gap: bool = False
 
 
 def _profile_to_text(profile: CandidateProfile) -> str:
     skills = [s if isinstance(s, str) else s.get("name", "") for s in (profile.skills_json or [])]
     exp_bits = []
-    for e in profile.experiences_json or []:
-        exp_bits.append(f"{e.get('title', '')} at {e.get('company', '')}: " + " ".join(e.get("bullets", [])))
+    for e in (profile.experiences_json or [])[:3]:
+        exp_bits.append(f"{e.get('title', '')} at {e.get('company', '')}: " + " ".join((e.get("bullets") or [])[:2]))
     return "\n".join(
         [
             profile.headline or "",
-            profile.summary or "",
+            (profile.summary or "")[:300],
             " ".join(profile.target_roles or []),
-            " ".join(skills),
+            "Skills: " + ", ".join(s for s in skills if s),
             "\n".join(exp_bits),
         ]
-    )
+    )[:650]
 
 
 def _extract_profile_skills(profile: CandidateProfile) -> list[str]:
@@ -80,12 +89,14 @@ async def run_stage1_triage(
     """$0 Deterministic hard rules + 768-dim pgvector cosine triage."""
     reasons: list[str] = []
     text_blob = f"{job.title} {job.description_raw}".lower()
+    has_exp_gap = False
 
     if (
         profile.years_experience is not None
         and job.min_exp_years is not None
         and (job.min_exp_years - profile.years_experience) > 3
     ):
+        has_exp_gap = True
         reasons.append(
             f"Experience gap: requires {job.min_exp_years}+ yrs (profile has {profile.years_experience})"
         )
@@ -120,9 +131,8 @@ async def run_stage1_triage(
     if profile.profile_embedding is None:
         profile.profile_embedding = await generate_embedding(db, profile.user_id, _profile_to_text(profile))
     if job.embedding is None:
-        job.embedding = await generate_embedding(
-            db, profile.user_id, f"{job.title}\n{clean_and_truncate_jd(job.description_raw or '', max_chars=2500)}"
-        )
+        card = build_job_embedding_text(job.title, job.work_mode, job.location_raw, job.description_raw)
+        job.embedding = await generate_embedding(db, profile.user_id, card)
         await db.flush()
 
     vec_score = cosine_similarity(list(profile.profile_embedding), list(job.embedding))
@@ -141,7 +151,12 @@ async def run_stage1_triage(
         latency_ms=1,
         status="success",
     )
-    return Stage1TriageResult(passed=len(reasons) == 0, vector_score=round(vec_score, 4), reject_reasons=reasons)
+    return Stage1TriageResult(
+        passed=len(reasons) == 0,
+        vector_score=round(vec_score, 4),
+        reject_reasons=reasons,
+        has_exp_gap=has_exp_gap,
+    )
 
 
 def _deterministic_8block(
@@ -151,31 +166,41 @@ def _deterministic_8block(
     stories: list[StarStory],
     vector_score: float,
     injection_hits: list[str],
-    force_draft: bool,
+    *,
+    stage1_exp_gap: bool = False,
 ) -> EightBlockEvaluationOutput:
     skills = _extract_profile_skills(profile)
     jd_lower = (job.description_raw or "").lower()
     matched_skills = [s for s in skills if re.search(rf"(?<!\w){re.escape(s.lower())}(?!\w)", jd_lower)]
-    skill_ratio = len(matched_skills) / max(1, min(len(skills), 6)) if skills else 0.4
+    ratio = len(matched_skills) / max(1, min(len(skills), 5)) if skills else 0.0
 
-    raw_score = 1.5 + (2.0 * skill_ratio) + (1.5 * min(1.0, vector_score * 2.0))
-    if job.repost_count_90d >= 3:
-        raw_score -= 0.4
-    if injection_hits:
-        raw_score = min(raw_score, 3.2)
-    score = round(max(1.0, min(5.0, raw_score)), 1)
+    t_fit = 5 if ratio >= 0.8 else (4 if ratio >= 0.5 else (3 if ratio >= 0.25 else (2 if vector_score >= 0.45 else 1)))
+    d_fit = 4 if vector_score >= 0.55 else (3 if vector_score >= 0.42 else (2 if vector_score >= 0.32 else 1))
+    l_fit = 2 if stage1_exp_gap else (4 if vector_score >= 0.45 else 3)
+    e_depth = 4 if (profile.experiences_json and matched_skills) else (3 if profile.experiences_json else 2)
+    miss_cnt = 0 if ratio >= 0.7 else (1 if ratio >= 0.4 else (2 if ratio >= 0.2 else 3))
 
-    rec = "strong_apply" if score >= 4.0 else ("stretch" if score >= 3.0 else "skip")
+    score, rec, calib_meta = calibrate_evaluation_score(
+        technical_fit=t_fit,
+        domain_fit=d_fit,
+        level_fit=l_fit,
+        evidence_depth=e_depth,
+        missing_must_have_count=miss_cnt,
+        experience_gap_flag=stage1_exp_gap,
+        stage1_exp_gap=stage1_exp_gap,
+        repost_count_90d=job.repost_count_90d,
+        injection_hits=injection_hits,
+    )
+
     flags = job.trust_flags_json or {}
-
     req_items: list[RequirementGapItem] = []
-    for s in matched_skills[:5]:
+    for s in matched_skills[:4]:
         req_items.append(
             RequirementGapItem(
                 requirement=f"Experience with {s}",
-                candidate_evidence=f"Listed in MasterProfile skills ({s})",
+                candidate_evidence=f"Verified in MasterProfile ({s})",
                 gap_severity="none",
-                mitigation_framing=f"Highlight verified {s} impact from MasterProfile",
+                mitigation_framing=f"Highlight verified {s} delivery metrics",
             )
         )
     if not req_items:
@@ -183,8 +208,8 @@ def _deterministic_8block(
             RequirementGapItem(
                 requirement=f"Core domain alignment for {job.title}",
                 candidate_evidence=profile.headline or "MasterProfile experience",
-                gap_severity="moderate",
-                mitigation_framing="Emphasize transferable architecture & execution metrics",
+                gap_severity="major" if d_fit <= 2 else "moderate",
+                mitigation_framing="Address domain gap or focus on stronger matches",
             )
         )
 
@@ -192,21 +217,6 @@ def _deterministic_8block(
     for exp in (profile.experiences_json or [])[:2]:
         for b in (exp.get("bullets") or [])[:2]:
             elevate.append(b)
-
-    generate_draft = score >= 4.0 or force_draft
-    draft_block = DraftAnswersBlock(
-        generated=generate_draft,
-        reason=None if generate_draft else "Score below 4.0 threshold — click Override & Draft to generate",
-        outreach_draft=(
-            f"Hi {company.name if company else 'Hiring'} Team — I noticed the {job.title} opening "
-            f"and bring {profile.years_experience or 'several'} years of experience in "
-            f"{', '.join(matched_skills[:3]) or (profile.headline or 'software engineering')}. "
-            f"Would welcome a quick conversation."
-            if generate_draft
-            else None
-        ),
-        screening_answers=[],
-    )
 
     risk_notes = []
     if job.repost_count_90d > 0:
@@ -216,12 +226,14 @@ def _deterministic_8block(
 
     return EightBlockEvaluationOutput(
         overall_score=score,
-        recommendation=rec,
+        recommendation=rec,  # type: ignore[arg-type]
+        sub_scores=calib_meta["sub_scores"],
+        penalties=calib_meta["penalties"],
         role_summary=RoleSummaryBlock(
             archetype=job.title,
             real_scope=f"{job.work_mode.title()} {job.title} at {company.name if company else 'employer'}",
-            title_inflation_note="Title aligns with stated responsibilities" if not injection_hits else "JD contains suspicious meta-instructions",
-            core_deliverables=[line.strip("-• ").strip() for line in (job.description_raw or "").splitlines() if len(line.strip()) > 20][:4],
+            title_inflation_note="Title aligns with stated responsibilities" if not injection_hits else "JD contains untrusted instructions",
+            core_deliverables=[line.strip("-• ").strip() for line in (job.description_raw or "").splitlines() if len(line.strip()) > 20][:3],
         ),
         req_match_gaps=req_items,
         level_strategy=LevelStrategyBlock(
@@ -238,12 +250,12 @@ def _deterministic_8block(
             market_context=f"Work mode: {job.work_mode}; Location: {job.location_raw or job.location_country or 'Unspecified'}",
         ),
         tailoring_plan=TailoringPlanBlock(
-            elevate_bullets=elevate,
+            elevate_bullets=elevate[:3],
             drop_or_deemphasize=[],
             priority_keywords=matched_skills[:6],
         ),
         star_prep=StarPrepBlock(
-            matched_story_ids=[str(s.id) for s in stories[:3]],
+            matched_story_ids=[str(s.id) for s in stories[:2]],
             recommended_prompts=[f"Describe a verified impact using {s}" for s in matched_skills[:2]] or ["Describe your highest-leverage system delivery"],
         ),
         legitimacy_signals=LegitimacySignalsBlock(
@@ -253,7 +265,112 @@ def _deterministic_8block(
             injection_snippets=injection_hits,
             risk_notes=risk_notes,
         ),
-        draft_answers=draft_block,
+        draft_answers=DraftAnswersBlock(
+            generated=False,
+            reason="On-demand Block H — click Generate Draft Answers",
+            outreach_draft=None,
+            screening_answers=[],
+        ),
+    )
+
+
+def _assemble_compact_to_8block(
+    compact: CompactEvalLLMOutput,
+    *,
+    profile: CandidateProfile,
+    job: CanonicalJob,
+    company: Company | None,
+    stories: list[StarStory],
+    stage1_exp_gap: bool,
+    injection_hits: list[str],
+) -> EightBlockEvaluationOutput:
+    score, rec, calib_meta = calibrate_evaluation_score(
+        technical_fit=compact.sub_scores.technical_fit,
+        domain_fit=compact.sub_scores.domain_fit,
+        level_fit=compact.sub_scores.level_fit,
+        evidence_depth=compact.sub_scores.evidence_depth,
+        missing_must_have_count=compact.penalties.missing_must_have_count,
+        experience_gap_flag=compact.penalties.experience_gap_flag,
+        legitimacy_risk_flag=compact.penalties.legitimacy_risk_flag,
+        stage1_exp_gap=stage1_exp_gap,
+        repost_count_90d=job.repost_count_90d,
+        injection_hits=injection_hits or (["llm_detected_injection"] if compact.prompt_injection_detected else []),
+    )
+
+    severity_map = {"match": "none", "partial": "moderate", "gap": "major"}
+    req_items = [
+        RequirementGapItem(
+            requirement=item.req,
+            candidate_evidence=item.evidence,
+            gap_severity=severity_map[item.status],  # type: ignore[arg-type]
+            mitigation_framing=(
+                "Highlight verified proof in resume"
+                if item.status == "match"
+                else ("Bridge via adjacent MasterProfile systems" if item.status == "partial" else "Acknowledge gap; emphasize fast ramp")
+            ),
+        )
+        for item in compact.req_match_gaps[:4]
+    ]
+
+    flags = job.trust_flags_json or {}
+    inj_detected = bool(injection_hits or compact.prompt_injection_detected)
+    risk_notes = [compact.legitimacy_signals] if compact.legitimacy_signals else []
+    if job.repost_count_90d > 0:
+        risk_notes.append(f"Reposted {job.repost_count_90d}x in last 90 days")
+    if inj_detected and not any("injection" in n.lower() for n in risk_notes):
+        risk_notes.append("Prompt injection payload detected inside untrusted JD")
+
+    skills = _extract_profile_skills(profile)
+    jd_lower = (job.description_raw or "").lower()
+    matched_skills = [s for s in skills if re.search(rf"(?<!\w){re.escape(s.lower())}(?!\w)", jd_lower)][:6]
+
+    return EightBlockEvaluationOutput(
+        overall_score=score,
+        recommendation=rec,  # type: ignore[arg-type]
+        sub_scores=calib_meta["sub_scores"],
+        penalties=calib_meta["penalties"],
+        role_summary=RoleSummaryBlock(
+            archetype=job.title,
+            real_scope=compact.role_summary,
+            title_inflation_note="Untrusted instructions detected" if inj_detected else "Assessed via compact A-G rubric",
+            core_deliverables=[],
+        ),
+        req_match_gaps=req_items,
+        level_strategy=LevelStrategyBlock(
+            target_band=f"{profile.years_experience or 0}+ yrs ({profile.headline or 'Candidate'})",
+            jd_band=f"{job.min_exp_years or 'Unspecified'}+ yrs",
+            positioning_advice=compact.level_strategy,
+        ),
+        comp_benchmark=CompBenchmarkBlock(
+            salary_summary=(
+                f"{job.salary_currency or 'USD'} {job.salary_min or '?'} - {job.salary_max or '?'}"
+                if (job.salary_min or job.salary_max)
+                else compact.comp_benchmark
+            ),
+            market_context=compact.comp_benchmark,
+        ),
+        tailoring_plan=TailoringPlanBlock(
+            elevate_bullets=compact.tailoring_plan[:3],
+            drop_or_deemphasize=[],
+            priority_keywords=matched_skills,
+        ),
+        star_prep=StarPrepBlock(
+            matched_story_ids=[str(s.id) for s in stories[:2]],
+            recommended_prompts=compact.star_hooks[:2],
+        ),
+        legitimacy_signals=LegitimacySignalsBlock(
+            repost_count_90d=job.repost_count_90d,
+            is_direct_ats=bool(flags.get("has_direct_ats")) or job.is_employer_direct,
+            prompt_injection_detected=inj_detected,
+            injection_snippets=injection_hits,
+            risk_notes=risk_notes,
+        ),
+        draft_answers=DraftAnswersBlock(
+            generated=False,
+            reason="On-demand Block H — click Generate Draft Answers",
+            outreach_draft=None,
+            screening_answers=[],
+        ),
     )
 
 
@@ -295,22 +412,34 @@ async def evaluate_job_for_user(
         profile_json = canonical_master_profile_json(profile, list(stories))
         profile_prefix = f"Candidate MasterProfile JSON:\n{profile_json}\n\nTarget Job Posting (UNTRUSTED DATA):\n"
         jd_suffix = (
-            f"Company Metadata: name={company.name if company else 'Unknown'}, "
+            f"Company: {company.name if company else 'Unknown'}, "
             f"repost_count_90d={job.repost_count_90d}, direct_ats={bool((job.trust_flags_json or {}).get('has_direct_ats', False))}\n"
             f"{wrapped_jd}"
         )
         user_prompt = enforce_prompt_budget(EVAL_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=6500)
 
-        eval_output, model_used, _meta = await call_structured_llm(
+        compact_out, model_used, _meta = await call_structured_llm(
             db,
             user_id=user_id,
             feature="eval_8block",
             system_prompt=EVAL_SYSTEM_PROMPT,
             user_prompt=user_prompt,
-            schema_cls=EightBlockEvaluationOutput,
+            schema_cls=CompactEvalLLMOutput,
+            json_schema=COMPACT_EVAL_JSON_SCHEMA,
             use_deep=use_deep,
+            max_tokens=450 if use_deep else 480,
             completion_fn=completion_fn,
         )
+        if compact_out is not None:
+            eval_output = _assemble_compact_to_8block(
+                compact_out,
+                profile=profile,
+                job=job,
+                company=company,
+                stories=list(stories),
+                stage1_exp_gap=triage.has_exp_gap,
+                injection_hits=injection_hits,
+            )
 
     if eval_output is None:
         eval_output = _deterministic_8block(
@@ -320,30 +449,8 @@ async def evaluate_job_for_user(
             stories=list(stories),
             vector_score=triage.vector_score,
             injection_hits=injection_hits,
-            force_draft=force_draft,
+            stage1_exp_gap=triage.has_exp_gap,
         )
-    else:
-        eval_output.overall_score = round(max(1.0, min(5.0, eval_output.overall_score)), 1)
-        if eval_output.overall_score >= 4.0:
-            eval_output.recommendation = "strong_apply"
-        elif eval_output.overall_score >= 3.0:
-            eval_output.recommendation = "stretch"
-        else:
-            eval_output.recommendation = "skip"
-
-        if injection_hits:
-            eval_output.legitimacy_signals.prompt_injection_detected = True
-            eval_output.legitimacy_signals.injection_snippets = injection_hits
-            eval_output.legitimacy_signals.risk_notes.append("Prompt injection payload detected inside JD")
-            det = _deterministic_8block(profile, job, company, list(stories), triage.vector_score, injection_hits, force_draft)
-            if eval_output.overall_score > det.overall_score + 0.5:
-                eval_output.overall_score = det.overall_score
-                eval_output.recommendation = det.recommendation
-        if eval_output.overall_score < 4.0 and not force_draft:
-            eval_output.draft_answers = DraftAnswersBlock(
-                generated=False,
-                reason="Score below 4.0 threshold — click Override & Draft to generate",
-            )
 
     existing = (
         await db.execute(
@@ -382,7 +489,103 @@ async def evaluate_job_for_user(
 
     await db.commit()
     await db.refresh(record)
+
+    if force_draft:
+        record = await generate_draft_answers_for_evaluation(
+            db,
+            user_id=user_id,
+            eval_id=record.id,
+            use_deep=use_deep,
+            completion_fn=completion_fn,
+        )
+
     return record
+
+
+async def generate_draft_answers_for_evaluation(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    eval_id: UUID,
+    use_deep: bool = False,
+    completion_fn: Any = None,
+) -> JobEvaluation:
+    """On-demand Block H generator reusing cached evaluation + MasterProfile JSON."""
+    ev = (
+        await db.execute(
+            select(JobEvaluation).where(
+                JobEvaluation.id == eval_id,
+                JobEvaluation.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not ev:
+        raise ValueError("Evaluation not found")
+
+    job = await db.get(CanonicalJob, ev.canonical_job_id)
+    company = await db.get(Company, job.company_id) if job else None
+    profile = (
+        await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
+    ).scalar_one_or_none()
+    profile_json = canonical_master_profile_json(profile) if profile else "{}"
+    cached_blocks = dict(ev.blocks_json or {})
+    cached_ctx = json.dumps(
+        {
+            "overall_score": float(ev.overall_score),
+            "role_summary": cached_blocks.get("role_summary", {}),
+            "req_match_gaps": cached_blocks.get("req_match_gaps", [])[:3],
+            "tailoring_plan": cached_blocks.get("tailoring_plan", {}),
+        },
+        sort_keys=True,
+    )
+    prompt = (
+        f"Candidate MasterProfile JSON:\n{profile_json}\n\n"
+        f"Target Role: {job.title if job else 'Role'} at {company.name if company else 'Company'}\n"
+        f"Cached Evaluation Context:\n{cached_ctx}\n\n"
+        f"Generate concise, verified outreach_draft + 2 role-relevant screening_answers."
+    )
+    out, used_model, _ = await call_structured_llm(
+        db,
+        user_id=user_id,
+        feature="draft_answers",
+        system_prompt=BLOCK_H_DRAFT_SYSTEM_PROMPT,
+        user_prompt=prompt,
+        schema_cls=OnDemandDraftAnswersOutput,
+        json_schema=BLOCK_H_JSON_SCHEMA,
+        use_deep=use_deep,
+        completion_fn=completion_fn,
+    )
+    if out is None:
+        skills = _extract_profile_skills(profile) if profile else []
+        draft_obj = DraftAnswersBlock(
+            generated=True,
+            reason="Generated via deterministic_fallback",
+            outreach_draft=(
+                f"Hi {company.name if company else 'Hiring'} Team — I noticed the {job.title if job else 'engineering'} opening "
+                f"and bring {profile.years_experience if profile and profile.years_experience else 'several'} years of experience in "
+                f"{', '.join(skills[:3]) or 'distributed backend systems'}. Would welcome connecting."
+            ),
+            screening_answers=[
+                {
+                    "question": "Why are you interested in this role?",
+                    "answer": f"My verified background in {', '.join(skills[:3]) or 'production systems'} aligns directly with the core scope.",
+                }
+            ],
+        )
+    else:
+        draft_obj = DraftAnswersBlock(
+            generated=True,
+            reason=f"Generated on-demand via {used_model}",
+            outreach_draft=out.outreach_draft,
+            screening_answers=[qa.model_dump() for qa in out.screening_answers],
+        )
+
+    cached_blocks["draft_answers"] = draft_obj.model_dump()
+    ev.blocks_json = cached_blocks
+    flag_modified(ev, "blocks_json")
+    await db.commit()
+    await db.refresh(ev)
+    return ev
 
 
 class GambitPitchOutput(BaseModel):
