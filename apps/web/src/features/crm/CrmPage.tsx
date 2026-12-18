@@ -16,7 +16,8 @@ export function CrmPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"companies" | "contacts" | "interviews" | "tasks">("companies");
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
-  const [gambitDraft, setGambitDraft] = useState<{ subject: string; body: string } | null>(null);
+  const [useDeepGambit, setUseDeepGambit] = useState(false);
+  const [gambitDraft, setGambitDraft] = useState<{ subject: string; body: string; model_used?: string } | null>(null);
 
   // Quick form states
   const [contactName, setContactName] = useState("");
@@ -55,8 +56,9 @@ export function CrmPage() {
       api.gambitPitch({
         company_id: comp.id,
         signals_text: `Company ${comp.name} (${comp.domain || "tech"}) using ${comp.ats_provider || "direct"} hiring.`,
+        use_deep: useDeepGambit,
       }),
-    onSuccess: (res) => setGambitDraft({ subject: res.subject, body: res.body }),
+    onSuccess: (res) => setGambitDraft({ subject: res.subject, body: res.body, model_used: res.model_used }),
   });
 
   const addContactMut = useMutation({
@@ -103,7 +105,18 @@ export function CrmPage() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-md border border-borderSubtle bg-surface p-0.5 self-start">
+        <div className="flex flex-wrap items-center gap-3 self-start">
+          {tab === "companies" && (
+            <label className="flex items-center gap-1.5 text-xs text-inkSecondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useDeepGambit}
+                onChange={(e) => setUseDeepGambit(e.target.checked)}
+              />
+              Use Deep 32B Model
+            </label>
+          )}
+          <div className="inline-flex rounded-md border border-borderSubtle bg-surface p-0.5">
           {[
             { id: "companies", label: "Companies" },
             { id: "contacts", label: "Contacts" },
@@ -121,6 +134,7 @@ export function CrmPage() {
               {t.label}
             </button>
           ))}
+          </div>
         </div>
       </div>
 
@@ -166,8 +180,8 @@ export function CrmPage() {
                   <Button size="sm" variant="secondary" onClick={() => setSelectedCompanyId(c.id)}>
                     Open Dossier
                   </Button>
-                  <Button size="sm" variant="gold" onClick={() => gambitMut.mutate(c)}>
-                    <Sparkles className="w-3.5 h-3.5" /> Gambit Draft
+                  <Button size="sm" variant="gold" onClick={() => gambitMut.mutate(c)} disabled={gambitMut.isPending}>
+                    <Sparkles className="w-3.5 h-3.5" /> {gambitMut.isPending ? "Drafting..." : "Gambit Draft"}
                   </Button>
                 </div>
               </Card>
@@ -392,7 +406,12 @@ export function CrmPage() {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setGambitDraft(null)}>
           <Card className="w-full max-w-lg p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-inkPrimary">Gambit Mode — Human-Editable Draft Only</h2>
+              <div>
+                <h2 className="text-sm font-bold text-inkPrimary">Gambit Mode — Human-Editable Draft Only</h2>
+                {gambitDraft.model_used && (
+                  <p className="text-[11px] font-mono text-inkSecondary">Model: {gambitDraft.model_used}</p>
+                )}
+              </div>
               <button type="button" onClick={() => setGambitDraft(null)}>
                 <X className="w-4 h-4 text-inkSecondary" />
               </button>

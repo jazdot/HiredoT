@@ -95,6 +95,7 @@ class EvaluateJobRequest(BaseModel):
     force_override: bool = False
     override_reason: str | None = None
     force_draft: bool = False
+    use_deep: bool = False
 
 
 class JobEvaluationOut(BaseModel):
@@ -118,12 +119,14 @@ class JobEvaluationOut(BaseModel):
 class GambitPitchRequest(BaseModel):
     company_id: UUID
     signals_text: str = Field(default="Hiring backend & AI infrastructure engineers")
+    use_deep: bool = False
 
 
 class TailorResumeRequest(BaseModel):
     canonical_job_id: UUID | None = None
     application_id: UUID | None = None
     custom_content: dict[str, Any] | None = None
+    use_deep: bool = False
 
 
 class TailoredResumeOut(BaseModel):
@@ -146,7 +149,7 @@ class TailoredResumeOut(BaseModel):
 
 
 class AiConfigUpsertRequest(BaseModel):
-    provider: Literal["gemini", "openai", "anthropic", "ollama", "openrouter"]
+    provider: Literal["gemini", "openai", "anthropic", "ollama", "openrouter", "openai_compatible"]
     model_fast: str = Field(min_length=1, max_length=128)
     model_deep: str = Field(min_length=1, max_length=128)
     embedding_model: str | None = Field(default=None, max_length=128)

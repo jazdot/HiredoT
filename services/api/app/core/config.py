@@ -26,10 +26,13 @@ class Settings(BaseSettings):
     fernet_encryption_key: str = ""
     cookie_secure: bool = False
 
-    default_llm_provider: str = "ollama"
-    default_model_fast: str = "llama3.2"
-    default_model_deep: str = "llama3.2"
-    default_embedding_model: str = "nomic-embed-text"
+    default_llm_provider: str = "openai_compatible"
+    default_llm_base_url: str = "http://10.120.11.164:8000/v1"
+    default_llm_api_key: str = ""
+    default_model_fast: str = "hiredot-fast"
+    default_model_deep: str = "hiredot-deep"
+    default_embedding_model: str = "gte-modernbert-base"
+    llm_request_timeout_seconds: float = 420.0
     ollama_base_url: str = "http://127.0.0.1:11434"
     openai_api_key: str = ""
     gemini_api_key: str = ""

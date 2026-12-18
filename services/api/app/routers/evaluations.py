@@ -1,7 +1,9 @@
-"""8-Block Evaluation and Gambit Mode draft endpoints."""
-from uuid import UUID
+"""8-Block Evaluation and Gambit Mode draft endpoints (sync + async ARQ execution)."""
+import time
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +14,7 @@ from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company
 from app.models.pipeline import JobEvaluation
 from app.schemas.ai import EvaluateJobRequest, GambitPitchRequest, JobEvaluationOut
+from app.workers.tasks import get_ai_task_state, enqueue_ai_task, set_ai_task_state
 
 router = APIRouter(prefix="/api/v1/evaluations", tags=["evaluations"])
 
@@ -41,8 +44,32 @@ async def create_gambit_pitch(
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
     return await generate_gambit_pitch(
-        db, user_id=user.id, company=company, signals_text=payload.signals_text
+        db,
+        user_id=user.id,
+        company=company,
+        signals_text=payload.signals_text,
+        use_deep=payload.use_deep,
     )
+
+
+@router.get("/tasks/{task_id}")
+async def get_evaluation_task_status(
+    task_id: str,
+    user: User = Depends(get_current_user),
+) -> dict:
+    state = await get_ai_task_state(task_id)
+    if not state or state.get("user_id") != str(user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation task not found")
+    end_ts = state.get("finished_at") or time.time()
+    elapsed_ms = max(0, int((end_ts - state.get("started_at", end_ts)) * 1000))
+    return {
+        "task_id": task_id,
+        "status": state.get("status", "queued"),
+        "stage": state.get("stage", ""),
+        "elapsed_ms": elapsed_ms,
+        "evaluation": state.get("evaluation"),
+        "error": state.get("error"),
+    }
 
 
 @router.get("/{job_id}", response_model=JobEvaluationOut)
@@ -68,13 +95,48 @@ async def get_evaluation(
 async def run_evaluation(
     job_id: UUID,
     payload: EvaluateJobRequest | None = None,
+    async_mode: bool = Query(default=False),
     user: User = Depends(require_scopes("evaluations:write")),
     db: AsyncSession = Depends(get_db),
-) -> JobEvaluationOut:
+):
     job = await db.get(CanonicalJob, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     req = payload or EvaluateJobRequest()
+
+    if async_mode:
+        task_id = str(uuid4())
+        await set_ai_task_state(
+            task_id,
+            {
+                "task_id": task_id,
+                "user_id": str(user.id),
+                "job_id": str(job.id),
+                "status": "queued",
+                "stage": "Queued for local LLM slot...",
+                "started_at": time.time(),
+            },
+        )
+        await enqueue_ai_task(
+            "task_evaluate_job",
+            task_id,
+            str(user.id),
+            str(job.id),
+            req.force_override,
+            req.override_reason,
+            req.force_draft,
+            req.use_deep,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "task_id": task_id,
+                "status": "queued",
+                "stage": "Queued for local LLM slot...",
+                "poll_url": f"/api/v1/evaluations/tasks/{task_id}",
+            },
+        )
+
     ev = await evaluate_job_for_user(
         db,
         user_id=user.id,
@@ -82,5 +144,6 @@ async def run_evaluation(
         force_override=req.force_override,
         override_reason=req.override_reason,
         force_draft=req.force_draft,
+        use_deep=req.use_deep,
     )
     return JobEvaluationOut.model_validate(ev)

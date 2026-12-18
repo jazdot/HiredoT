@@ -14,7 +14,10 @@ from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
 from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
 from app.ingestion.liveness import check_and_update_job_liveness, dispatch_first_mover_alerts
 from app.models.auth import User
+from app.ai.llm_router import generate_embedding, generate_embeddings_batch
+from app.ai.pipeline import _profile_to_text
 from app.models.jobs import CanonicalJob, Company, IngestionRun
+from app.models.profile import CandidateProfile
 from app.models.pipeline import Application, ApplicationEvent, JobEvaluation, SavedSearch
 from app.schemas.jobs import (
     CanonicalJobOut,
@@ -411,12 +414,54 @@ async def trigger_jobspy_scrape(
     }
 
 
+@router.post("/re-embed")
+async def reembed_jobs_and_profile(
+    limit: int = Query(default=100, ge=1, le=500),
+    user: User = Depends(require_scopes("jobs:write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    profile = (
+        await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))
+    ).scalar_one_or_none()
+    prof_reembedded = False
+    emb_model = "none"
+    if profile is not None:
+        vecs, emb_model = await generate_embeddings_batch(db, user.id, [_profile_to_text(profile)])
+        if vecs:
+            profile.profile_embedding = vecs[0]
+            prof_reembedded = True
+
+    jobs = (
+        await db.execute(
+            select(CanonicalJob)
+            .where(CanonicalJob.status == "live")
+            .order_by(CanonicalJob.first_seen_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    if jobs:
+        job_texts = [f"{j.title}\n{(j.description_raw or '')[:2500]}" for j in jobs]
+        jvecs, emb_model = await generate_embeddings_batch(db, user.id, job_texts)
+        for j, vec in zip(jobs, jvecs):
+            j.embedding = vec
+
+    await db.commit()
+    return {
+        "profile_reembedded": prof_reembedded,
+        "jobs_reembedded": len(jobs),
+        "embedding_model": emb_model,
+    }
+
+
 @router.post("/capture", response_model=JobCaptureResponse, status_code=status.HTTP_201_CREATED)
 async def capture_job(
     payload: JobCaptureRequest,
     user: User = Depends(require_scopes("jobs:write")),
     db: AsyncSession = Depends(get_db),
 ) -> JobCaptureResponse:
+    job_emb = await generate_embedding(
+        db, user.id, f"{payload.title}\n{(payload.description_raw or payload.title)[:750]}"
+    )
     res = await upsert_canonical_job(
         db,
         IncomingJobPayload(
@@ -433,6 +478,7 @@ async def capture_job(
             salary_currency=payload.salary_currency,
             external_id=payload.external_id,
             ats_provider=payload.ats_provider,
+            embedding=job_emb,
         ),
     )
 

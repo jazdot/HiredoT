@@ -172,10 +172,11 @@ async def process_inbound_email(
     subject: str,
     body_text: str,
     sender_name: str | None = None,
+    prefer_llm: bool = False,
     completion_fn: Any = None,
 ) -> InboundEmailLog:
     classification = classify_email_deterministic(subject, body_text)
-    if classification.detected_stage is None:
+    if prefer_llm or classification.detected_stage is None:
         llm_res, _m, _meta = await call_structured_llm(
             db,
             user_id=user_id,

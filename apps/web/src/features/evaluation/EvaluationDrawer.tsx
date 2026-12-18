@@ -16,6 +16,8 @@ export function EvaluationDrawer({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [overrideReason, setOverrideReason] = useState("");
+  const [useDeepEval, setUseDeepEval] = useState(false);
+  const [evalProgress, setEvalProgress] = useState<{ stage: string; elapsedMs: number } | null>(null);
 
   const { data: evalList = [], isLoading, isError, error } = useQuery({
     queryKey: ["evaluations"],
@@ -25,12 +27,20 @@ export function EvaluationDrawer({
   const ev = evalList.find((e) => e.canonical_job_id === job?.id) || null;
 
   const evalMut = useMutation({
-    mutationFn: (opts: { force_override?: boolean; override_reason?: string; force_draft?: boolean }) =>
-      api.evaluateJob(job!.id, opts),
+    mutationFn: (opts: { force_override?: boolean; override_reason?: string; force_draft?: boolean; use_deep?: boolean }) => {
+      setEvalProgress({ stage: "Queued for local LLM slot...", elapsedMs: 0 });
+      return api.evaluateJob(job!.id, {
+        ...opts,
+        onProgress: (stage, elapsedMs) => setEvalProgress({ stage, elapsedMs }),
+      });
+    },
     onSuccess: () => {
+      setEvalProgress(null);
       qc.invalidateQueries({ queryKey: ["evaluations"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["ai-usage"] });
     },
+    onError: () => setEvalProgress(null),
   });
 
   if (!job) return null;
@@ -67,12 +77,26 @@ export function EvaluationDrawer({
           <div className="flex items-center gap-2">
             <Button
               size="sm"
-              onClick={() => evalMut.mutate({ force_override: true, override_reason: overrideReason || undefined })}
+              onClick={() =>
+                evalMut.mutate({
+                  force_override: true,
+                  override_reason: overrideReason || undefined,
+                  use_deep: useDeepEval,
+                })
+              }
               disabled={evalMut.isPending}
             >
               <Sparkles className="w-3.5 h-3.5" />
               {ev ? "Re-run 8-Block Eval" : "Run 8-Block Eval"}
             </Button>
+            <label className="flex items-center gap-1.5 text-xs text-inkSecondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useDeepEval}
+                onChange={(e) => setUseDeepEval(e.target.checked)}
+              />
+              Deep 32B
+            </label>
             <Button
               size="sm"
               variant="secondary"
@@ -85,7 +109,14 @@ export function EvaluationDrawer({
               Tailor Resume
             </Button>
           </div>
-          <OptimisticIndicator active={evalMut.isPending} label="Running 8-Block AI..." />
+          <OptimisticIndicator
+            active={evalMut.isPending}
+            label={
+              evalProgress
+                ? `${Math.round(evalProgress.elapsedMs / 1000)}s · ${evalProgress.stage}`
+                : "Running 8-Block AI..."
+            }
+          />
         </div>
 
         {isLoading && <p className="text-xs text-inkSecondary">Checking cached evaluation...</p>}
@@ -123,7 +154,18 @@ export function EvaluationDrawer({
               </div>
               <div className="text-right text-xs font-mono tabular-nums text-inkSecondary">
                 <div>Stage-1 Vector: {(ev.stage1_vector_score * 100).toFixed(0)}%</div>
-                <div>Model: {ev.model_used}</div>
+                <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                  <span>Model:</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-semibold ${
+                      ev.model_used.includes("fallback")
+                        ? "bg-statusWarn/15 text-statusWarn border border-statusWarn/40"
+                        : "bg-goldSoft text-[#7A5714] dark:text-gold border border-gold/40"
+                    }`}
+                  >
+                    {ev.model_used}
+                  </span>
+                </div>
               </div>
             </Card>
 

@@ -133,16 +133,47 @@ export const api = {
   // Evaluations & Gambit
   listEvaluations: () => rawRequest<JobEvaluationDTO[]>("/api/v1/evaluations"),
   getEvaluation: (jobId: string) => rawRequest<JobEvaluationDTO>(`/api/v1/evaluations/${jobId}`),
-  evaluateJob: (jobId: string, body: { force_override?: boolean; override_reason?: string; force_draft?: boolean } = {}) =>
-    rawRequest<JobEvaluationDTO>(`/api/v1/evaluations/${jobId}`, {
+  evaluateJob: async (
+    jobId: string,
+    body: {
+      force_override?: boolean;
+      override_reason?: string;
+      force_draft?: boolean;
+      use_deep?: boolean;
+      onProgress?: (stage: string, elapsedMs: number) => void;
+    } = {}
+  ): Promise<JobEvaluationDTO> => {
+    const { onProgress, ...payload } = body;
+    const initResp = await rawRequest<
+      JobEvaluationDTO | { task_id: string; status: string; stage: string; poll_url: string }
+    >(`/api/v1/evaluations/${jobId}?async_mode=true`, {
       method: "POST",
-      body: JSON.stringify(body),
-    }),
-  gambitPitch: (body: { company_id: string; signals_text: string }) =>
-    rawRequest<{ subject: string; body: string; target_role_hypothesis: string; grounded_proof_points: string[] }>(
-      "/api/v1/evaluations/gambit-pitch",
-      { method: "POST", body: JSON.stringify(body) }
-    ),
+      body: JSON.stringify(payload),
+    });
+    if (!("task_id" in initResp)) return initResp;
+    onProgress?.(initResp.stage || "Queued...", 0);
+    while (true) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const st = await rawRequest<{
+        status: string;
+        stage: string;
+        elapsed_ms: number;
+        evaluation?: JobEvaluationDTO | null;
+        error?: string | null;
+      }>(initResp.poll_url);
+      onProgress?.(st.stage, st.elapsed_ms);
+      if (st.status === "completed" && st.evaluation) return st.evaluation;
+      if (st.status === "failed") throw new ApiError(502, st.error || "Evaluation failed");
+    }
+  },
+  gambitPitch: (body: { company_id: string; signals_text: string; use_deep?: boolean }) =>
+    rawRequest<{
+      subject: string;
+      body: string;
+      target_role_hypothesis: string;
+      grounded_proof_points: string[];
+      model_used?: string;
+    }>("/api/v1/evaluations/gambit-pitch", { method: "POST", body: JSON.stringify(body) }),
 
   // Profile & STAR Stories
   getProfile: () => rawRequest<CandidateProfileDTO>("/api/v1/profile"),
@@ -166,11 +197,36 @@ export const api = {
 
   // Tailored Resumes
   listResumes: () => rawRequest<TailoredResumeDTO[]>("/api/v1/resumes"),
-  tailorResume: (body: { canonical_job_id?: string | null; application_id?: string | null; custom_content?: unknown }) =>
-    rawRequest<TailoredResumeDTO>("/api/v1/resumes/tailor", {
+  tailorResume: async (body: {
+    canonical_job_id?: string | null;
+    application_id?: string | null;
+    custom_content?: unknown;
+    use_deep?: boolean;
+    onProgress?: (stage: string, elapsedMs: number) => void;
+  }): Promise<TailoredResumeDTO> => {
+    const { onProgress, ...payload } = body;
+    const initResp = await rawRequest<
+      TailoredResumeDTO | { task_id: string; status: string; stage: string; poll_url: string }
+    >("/api/v1/resumes/tailor?async_mode=true", {
       method: "POST",
-      body: JSON.stringify(body),
-    }),
+      body: JSON.stringify(payload),
+    });
+    if (!("task_id" in initResp)) return initResp;
+    onProgress?.(initResp.stage || "Queued...", 0);
+    while (true) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const st = await rawRequest<{
+        status: string;
+        stage: string;
+        elapsed_ms: number;
+        resume?: TailoredResumeDTO | null;
+        error?: string | null;
+      }>(initResp.poll_url);
+      onProgress?.(st.stage, st.elapsed_ms);
+      if (st.status === "completed" && st.resume) return st.resume;
+      if (st.status === "failed") throw new ApiError(502, st.error || "Resume tailoring failed");
+    }
+  },
 
   // Applications Pipeline
   listApplications: (stage?: string) =>

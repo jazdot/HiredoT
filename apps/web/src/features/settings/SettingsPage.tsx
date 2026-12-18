@@ -10,9 +10,11 @@ export function SettingsPage() {
   const qc = useQueryClient();
 
   // BYOK LLM
-  const [provider, setProvider] = useState("gemini");
-  const [modelFast, setModelFast] = useState("gemini-2.5-flash");
-  const [modelDeep, setModelDeep] = useState("gemini-2.5-pro");
+  const [provider, setProvider] = useState("openai_compatible");
+  const [modelFast, setModelFast] = useState("hiredot-fast");
+  const [modelDeep, setModelDeep] = useState("hiredot-deep");
+  const [embeddingModel, setEmbeddingModel] = useState("gte-modernbert-base");
+  const [baseUrl, setBaseUrl] = useState("http://10.120.11.164:8000/v1");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [budget, setBudget] = useState("25.00");
 
@@ -42,6 +44,8 @@ export function SettingsPage() {
         provider,
         model_fast: modelFast,
         model_deep: modelDeep,
+        embedding_model: embeddingModel || undefined,
+        base_url: baseUrl || undefined,
         api_key: apiKeyInput || undefined,
         monthly_budget_usd: Number(budget) || 25,
         is_active: true,
@@ -135,9 +139,22 @@ export function SettingsPage() {
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={provider}
-                onChange={(e) => setProvider(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setProvider(next);
+                  if (next === "openai_compatible") {
+                    setModelFast("hiredot-fast");
+                    setModelDeep("hiredot-deep");
+                    setEmbeddingModel("gte-modernbert-base");
+                    if (!baseUrl) setBaseUrl("http://10.120.11.164:8000/v1");
+                  } else if (next === "gemini") {
+                    setModelFast("gemini-2.5-flash");
+                    setModelDeep("gemini-2.5-pro");
+                  }
+                }}
                 className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
               >
+                <option value="openai_compatible">OpenAI-Compatible (Self-Hosted LLM)</option>
                 <option value="gemini">Google Gemini</option>
                 <option value="openai">OpenAI</option>
                 <option value="anthropic">Anthropic</option>
@@ -166,11 +183,25 @@ export function SettingsPage() {
                 className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
               />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="Custom Base URL (e.g. http://10.120.11.164:8000/v1)"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+              />
+              <input
+                value={embeddingModel}
+                onChange={(e) => setEmbeddingModel(e.target.value)}
+                placeholder="Embedding model (e.g. gte-modernbert-base)"
+                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
+              />
+            </div>
             <input
               type="password"
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Fernet-encrypted API key (leave blank for Ollama)"
+              placeholder="Fernet-encrypted API key (leave blank to use server default)"
               className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
             />
             <Button type="submit" size="sm">Save Active Provider</Button>

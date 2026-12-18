@@ -1,27 +1,171 @@
-"""ARQ background worker tasks and cron schedules."""
+"""ARQ async background worker definitions and cron schedules."""
 from datetime import UTC, datetime
-from arq import cron
-from arq.connections import RedisSettings
+import json
+import time
+from uuid import UUID
+
+from arq import create_pool
+from arq.connections import ArqRedis, RedisSettings
+from arq.cron import cron
 from sqlalchemy import select
 
+from app.ai.pipeline import evaluate_job_for_user
 from app.core.config import get_settings
 from app.core.database import get_session_factory
+from app.core.rate_limit import get_redis
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
 from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
 from app.ingestion.liveness import dispatch_first_mover_alerts, sweep_stale_live_jobs
-from app.models.jobs import Company, IngestionRun
+from app.models.jobs import CanonicalJob, Company, IngestionRun
+from app.pdf.typst_compiler import tailor_and_verify_resume
+from app.schemas.ai import JobEvaluationOut, TailoredResumeOut
+
+_AI_TASK_PREFIX = "hiredot:ai_task:"
+_AI_TASK_TTL_S = 3600
+async def enqueue_ai_task(fn_name: str, *args: object) -> None:
+    pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+    try:
+        await pool.enqueue_job(fn_name, *args)
+    finally:
+        await pool.aclose()
+
+
+async def set_ai_task_state(task_id: str, updates: dict) -> dict:
+    redis = get_redis()
+    key = f"{_AI_TASK_PREFIX}{task_id}"
+    raw = await redis.get(key)
+    cur = json.loads(raw) if raw else {"task_id": task_id, "started_at": time.time()}
+    cur.update(updates)
+    await redis.set(key, json.dumps(cur), ex=_AI_TASK_TTL_S)
+    return cur
+
+
+async def get_ai_task_state(task_id: str) -> dict | None:
+    redis = get_redis()
+    raw = await redis.get(f"{_AI_TASK_PREFIX}{task_id}")
+    if not raw:
+        return None
+    return json.loads(raw)
+
+
+async def task_evaluate_job(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    job_id: str,
+    force_override: bool = False,
+    override_reason: str | None = None,
+    force_draft: bool = False,
+    use_deep: bool = False,
+) -> dict:
+    lane_label = "hiredot-deep" if use_deep else "hiredot-fast"
+    await set_ai_task_state(
+        task_id,
+        {
+            "status": "running",
+            "stage": f"Stage-1 vector triage & Stage-2 8-Block evaluation ({lane_label})...",
+        },
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            job = await db.get(CanonicalJob, UUID(job_id))
+            if not job:
+                await set_ai_task_state(
+                    task_id,
+                    {"status": "failed", "stage": "Failed", "error": "Job not found", "finished_at": time.time()},
+                )
+                return {"status": "failed", "error": "Job not found"}
+            ev = await evaluate_job_for_user(
+                db,
+                user_id=UUID(user_id),
+                job=job,
+                force_override=force_override,
+                override_reason=override_reason,
+                force_draft=force_draft,
+                use_deep=use_deep,
+            )
+            serialized = JobEvaluationOut.model_validate(ev).model_dump(mode="json")
+            await set_ai_task_state(
+                task_id,
+                {
+                    "status": "completed",
+                    "stage": "Completed",
+                    "evaluation": serialized,
+                    "finished_at": time.time(),
+                },
+            )
+            return {"status": "completed", "evaluation_id": str(ev.id)}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
+async def task_tailor_resume(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    job_id: str | None = None,
+    application_id: str | None = None,
+    custom_content: dict | None = None,
+    use_deep: bool = False,
+) -> dict:
+    lane_label = "custom_edit" if custom_content is not None else ("hiredot-deep" if use_deep else "hiredot-fast")
+    await set_ai_task_state(
+        task_id,
+        {
+            "status": "running",
+            "stage": f"Tailoring CV ({lane_label}), verifying facts & compiling Typst PDF...",
+        },
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            job = await db.get(CanonicalJob, UUID(job_id)) if job_id else None
+            if job_id and not job:
+                await set_ai_task_state(
+                    task_id,
+                    {"status": "failed", "stage": "Failed", "error": "Job not found", "finished_at": time.time()},
+                )
+                return {"status": "failed", "error": "Job not found"}
+            resume = await tailor_and_verify_resume(
+                db,
+                user_id=UUID(user_id),
+                job=job,
+                application_id=UUID(application_id) if application_id else None,
+                custom_content=custom_content,
+                use_deep=use_deep,
+            )
+            serialized = TailoredResumeOut.model_validate(resume).model_dump(mode="json")
+            await set_ai_task_state(
+                task_id,
+                {
+                    "status": "completed",
+                    "stage": "Completed",
+                    "resume": serialized,
+                    "finished_at": time.time(),
+                },
+            )
+            return {"status": "completed", "resume_id": str(resume.id)}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
 
 
 async def task_poll_ats_watchlists(ctx: dict) -> dict:
-    """Tier-1 zero-token direct ATS polling via ats-bridge."""
     factory = get_session_factory()
     bridge = AtsBridgeClient()
     async with factory() as db:
         companies = (
             await db.execute(
                 select(Company).where(
-                    Company.ats_provider.is_not(None),
                     Company.watchlist_count > 0,
                 )
             )
@@ -124,9 +268,16 @@ async def task_sweep_liveness(ctx: dict) -> dict:
 
 
 class WorkerSettings:
-    functions = [task_poll_ats_watchlists, task_scrape_jobspy_boards, task_sweep_liveness]
+    functions = [
+        task_evaluate_job,
+        task_tailor_resume,
+        task_poll_ats_watchlists,
+        task_scrape_jobspy_boards,
+        task_sweep_liveness,
+    ]
     cron_jobs = [
         cron(task_poll_ats_watchlists, minute={0, 30}),
         cron(task_sweep_liveness, minute=15, hour={2, 8, 14, 20}),
     ]
+    job_timeout = 450
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

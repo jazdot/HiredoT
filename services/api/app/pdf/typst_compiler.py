@@ -11,7 +11,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.llm_router import call_structured_llm, log_ai_usage
-from app.ai.prompts.eval_rubric import wrap_untrusted_jd
+from app.ai.prompts.eval_rubric import (
+    CV_TAILOR_SYSTEM_PROMPT,
+    canonical_master_profile_json,
+    clean_and_truncate_jd,
+    enforce_prompt_budget,
+    wrap_untrusted_jd,
+)
 from app.core.config import get_settings
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.models.jobs import CanonicalJob
@@ -269,6 +275,7 @@ async def tailor_and_verify_resume(
     job: CanonicalJob | None = None,
     application_id: UUID | None = None,
     custom_content: dict[str, Any] | None = None,
+    use_deep: bool = False,
     bridge: AtsBridgeClient | None = None,
     completion_fn: Any = None,
 ) -> TailoredResume:
@@ -282,28 +289,28 @@ async def tailor_and_verify_resume(
     master_dict = profile_to_master_dict(profile)
     bridge = bridge or AtsBridgeClient()
 
+    tailor_model_used = "custom_edit"
     if custom_content is not None:
         selected_content = TailoredResumeContent.model_validate(custom_content).model_dump()
     else:
         selected_obj: TailoredResumeContent | None = None
         if job is not None:
-            prompt = (
-                f"Tailor the candidate MasterProfile JSON to highlight relevant verified experience for this role.\n"
-                f"NEVER invent companies, roles, dates, tools, or metrics not present in MasterProfile.\n\n"
-                f"MasterProfile:\n{master_dict}\n\n"
-                f"Target Job ({job.title}):\n{wrap_untrusted_jd(job.description_raw)}"
-            )
-            selected_obj, _m, _ = await call_structured_llm(
+            profile_json = canonical_master_profile_json(profile)
+            profile_prefix = f"Candidate MasterProfile JSON:\n{profile_json}\n\nTarget Job Posting (UNTRUSTED DATA):\n"
+            jd_suffix = f"Title: {job.title}\n{wrap_untrusted_jd(clean_and_truncate_jd(job.description_raw or '', max_chars=3500))}"
+            prompt = enforce_prompt_budget(CV_TAILOR_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=6500)
+            selected_obj, tailor_model_used, _ = await call_structured_llm(
                 db,
                 user_id=user_id,
                 feature="cv_tailor",
-                system_prompt="Return strict JSON matching TailoredResumeContent schema. Never invent facts.",
+                system_prompt=CV_TAILOR_SYSTEM_PROMPT,
                 user_prompt=prompt,
                 schema_cls=TailoredResumeContent,
-                use_deep=True,
+                use_deep=use_deep,
                 completion_fn=completion_fn,
             )
         if selected_obj is None:
+            tailor_model_used = "deterministic_fallback"
             selected_obj = deterministic_tailor_content(profile, job)
             await log_ai_usage(
                 db,
@@ -339,6 +346,7 @@ async def tailor_and_verify_resume(
         fact_check_passed=passed,
         fact_check_report_json={
             "verdict": verify_res.get("verdict"),
+            "tailor_model_used": tailor_model_used,
             "offending_claims": verify_res.get("offending_claims", []),
             **(verify_res.get("fact_report") or {}),
         },

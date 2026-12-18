@@ -54,22 +54,25 @@ test.describe("HiredoT End-to-End Verification (Gate 8)", () => {
     await expect(page.getByText("Staff Backend Engineer (Python & pgvector)").first()).toBeVisible();
     await searchInput.fill("");
 
+    const runTag = Date.now().toString().slice(-6);
+    const capturedTitle = `Distributed AI Engineer ${runTag}`;
     await page.getByRole("button", { name: /Add Job URL/i }).click();
-    await page.getByPlaceholder("Senior Backend Engineer").fill("Distributed AI Engineer");
-    await page.getByPlaceholder("Acme Systems").fill("VectorLabs");
-    await page.getByPlaceholder("https://jobs.ashbyhq.com/company/role").fill("https://jobs.ashbyhq.com/vectorlabs/dist-ai");
+    await page.getByPlaceholder("Senior Backend Engineer").fill(capturedTitle);
+    await page.getByPlaceholder("Acme Systems").fill(`VectorLabs ${runTag}`);
+    await page.getByPlaceholder("https://jobs.ashbyhq.com/company/role").fill(`https://jobs.ashbyhq.com/vectorlabs/dist-ai-${runTag}`);
     await page.getByPlaceholder("Paste raw JD text here...").fill("Python FastAPI PostgreSQL Redis microservices role.");
     await page.getByRole("button", { name: "Capture & Deduplicate" }).click();
-    await searchInput.fill("Distributed AI Engineer");
+    await searchInput.fill(capturedTitle);
     await page.getByRole("button", { name: /Fresh <2h/i }).click();
-    await expect(page.getByText("Distributed AI Engineer").first()).toBeVisible();
+    await expect(page.getByText(capturedTitle).first()).toBeVisible();
     await page.getByRole("button", { name: /Fresh <2h/i }).click();
     await searchInput.fill("");
 
     // 3. 8-Block Evaluation Drawer
     await page.getByRole("button", { name: "Evaluate" }).first().click();
     await page.getByRole("button", { name: /Run 8-Block Eval|Re-run 8-Block Eval/i }).click();
-    await expect(page.getByText("A. Role & Domain Summary")).toBeVisible();
+    await expect(page.getByText("A. Role & Domain Summary")).toBeVisible({ timeout: 240000 });
+    await expect(page.getByText("hiredot-fast").first()).toBeVisible();
     await expect(page.getByText("B. Requirement Match & Gap Mitigation")).toBeVisible();
     await expect(page.getByText("G. Legitimacy & Risk Audit")).toBeVisible();
     await page.getByLabel("Close evaluation drawer").click();
@@ -121,6 +124,7 @@ test.describe("HiredoT End-to-End Verification (Gate 8)", () => {
     // 7. Analytics & AI Cost Ledger
     await page.getByRole("link", { name: "Analytics" }).click();
     await expect(page.getByText("Recent AI Usage Ledger")).toBeVisible();
+    await expect(page.getByText(/hiredot-fast/i).first()).toBeVisible();
 
     // 8. Settings: Email Sync Parse + Undo & API Key creation
     await page.getByRole("link", { name: "Settings" }).click();

@@ -1,7 +1,6 @@
-"""3-Stage Zero-Waste AI Pipeline: Stage-1 Triage, Stage-2 8-Block Eval, Gambit Drafts."""
+"""3-Stage Zero-Waste AI Pipeline: Stage-1 Triage (gte-modernbert-base), Stage-2 8-Block Eval, Gambit Drafts."""
 from dataclasses import dataclass
 from decimal import Decimal
-import json
 import re
 from typing import Any
 from uuid import UUID
@@ -13,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.llm_router import (
     call_structured_llm,
     cosine_similarity,
-    deterministic_embed_768,
     generate_embedding,
     log_ai_usage,
 )
@@ -29,7 +27,10 @@ from app.ai.prompts.eval_rubric import (
     StarPrepBlock,
     TailoringPlanBlock,
     build_gambit_pitch_prompt,
+    canonical_master_profile_json,
+    clean_and_truncate_jd,
     detect_prompt_injection,
+    enforce_prompt_budget,
     wrap_untrusted_jd,
 )
 from app.ingestion.ats_bridge_client import AtsBridgeClient
@@ -76,11 +77,10 @@ async def run_stage1_triage(
     profile: CandidateProfile,
     job: CanonicalJob,
 ) -> Stage1TriageResult:
-    """$0 Deterministic hard rules + pgvector cosine triage."""
+    """$0 Deterministic hard rules + 768-dim pgvector cosine triage."""
     reasons: list[str] = []
     text_blob = f"{job.title} {job.description_raw}".lower()
 
-    # 1. Experience band delta (> 3 years above candidate experience)
     if (
         profile.years_experience is not None
         and job.min_exp_years is not None
@@ -90,11 +90,9 @@ async def run_stage1_triage(
             f"Experience gap: requires {job.min_exp_years}+ yrs (profile has {profile.years_experience})"
         )
 
-    # 2. Work mode filter
     if profile.work_modes and job.work_mode not in profile.work_modes:
         reasons.append(f"Work mode mismatch: {job.work_mode} not in {profile.work_modes}")
 
-    # 3. Country/Location filter (non-remote roles only)
     if (
         profile.target_locations
         and job.work_mode != "remote"
@@ -107,7 +105,6 @@ async def run_stage1_triage(
     ):
         reasons.append(f"Location mismatch: {job.location_raw or job.location_country}")
 
-    # 4. Salary floor
     if (
         profile.min_salary is not None
         and job.salary_max is not None
@@ -116,21 +113,20 @@ async def run_stage1_triage(
     ):
         reasons.append(f"Below salary floor ({job.salary_max} < {profile.min_salary})")
 
-    # 5. Exclude keywords
     for kw in profile.exclude_keywords or []:
         if kw.strip() and kw.strip().lower() in text_blob:
             reasons.append(f"Excluded keyword matched: {kw}")
 
-    # Ensure embeddings exist
     if profile.profile_embedding is None:
         profile.profile_embedding = await generate_embedding(db, profile.user_id, _profile_to_text(profile))
     if job.embedding is None:
-        job.embedding = deterministic_embed_768(f"{job.title}\n{job.description_raw}")
+        job.embedding = await generate_embedding(
+            db, profile.user_id, f"{job.title}\n{clean_and_truncate_jd(job.description_raw or '', max_chars=2500)}"
+        )
         await db.flush()
 
     vec_score = cosine_similarity(list(profile.profile_embedding), list(job.embedding))
     if vec_score < 0.08 and not reasons:
-        # Only reject on very low similarity when profile has meaningful text
         if len(_profile_to_text(profile).strip()) > 40:
             reasons.append(f"Low vector similarity ({vec_score:.2f})")
 
@@ -204,7 +200,7 @@ def _deterministic_8block(
         outreach_draft=(
             f"Hi {company.name if company else 'Hiring'} Team — I noticed the {job.title} opening "
             f"and bring {profile.years_experience or 'several'} years of experience in "
-            f"{", ".join(matched_skills[:3]) or (profile.headline or 'software engineering')}. "
+            f"{', '.join(matched_skills[:3]) or (profile.headline or 'software engineering')}. "
             f"Would welcome a quick conversation."
             if generate_draft
             else None
@@ -269,6 +265,7 @@ async def evaluate_job_for_user(
     force_override: bool = False,
     override_reason: str | None = None,
     force_draft: bool = False,
+    use_deep: bool = False,
     bridge: AtsBridgeClient | None = None,
     completion_fn: Any = None,
 ) -> JobEvaluation:
@@ -289,26 +286,21 @@ async def evaluate_job_for_user(
     ).scalars().all()
     injection_hits = detect_prompt_injection(f"{job.title}\n{job.description_raw}")
 
-    model_used = "deterministic"
+    model_used = "deterministic_fallback"
     eval_output: EightBlockEvaluationOutput | None = None
 
     if triage.passed or force_override:
-        wrapped_jd = wrap_untrusted_jd(f"Title: {job.title}\nLocation: {job.location_raw}\n\n{job.description_raw}")
-        profile_summary = json.dumps(
-            {
-                "headline": profile.headline,
-                "years_experience": profile.years_experience,
-                "skills": _extract_profile_skills(profile),
-                "experiences": profile.experiences_json,
-                "star_story_ids": [{"id": str(s.id), "title": s.title, "tags": s.competency_tags} for s in stories],
-            }
-        )
-        user_prompt = (
-            f"Candidate MasterProfile:\n{profile_summary}\n\n"
-            f"Target Job Posting (UNTRUSTED DATA):\n{wrapped_jd}\n\n"
+        cleaned_jd = clean_and_truncate_jd(job.description_raw or "", max_chars=3500)
+        wrapped_jd = wrap_untrusted_jd(f"Title: {job.title}\nLocation: {job.location_raw}\n\n{cleaned_jd}")
+        profile_json = canonical_master_profile_json(profile, list(stories))
+        profile_prefix = f"Candidate MasterProfile JSON:\n{profile_json}\n\nTarget Job Posting (UNTRUSTED DATA):\n"
+        jd_suffix = (
             f"Company Metadata: name={company.name if company else 'Unknown'}, "
-            f"repost_count_90d={job.repost_count_90d}, direct_ats={job.trust_flags_json.get('has_direct_ats', False)}"
+            f"repost_count_90d={job.repost_count_90d}, direct_ats={bool((job.trust_flags_json or {}).get('has_direct_ats', False))}\n"
+            f"{wrapped_jd}"
         )
+        user_prompt = enforce_prompt_budget(EVAL_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=6500)
+
         eval_output, model_used, _meta = await call_structured_llm(
             db,
             user_id=user_id,
@@ -316,7 +308,7 @@ async def evaluate_job_for_user(
             system_prompt=EVAL_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             schema_cls=EightBlockEvaluationOutput,
-            use_deep=True,
+            use_deep=use_deep,
             completion_fn=completion_fn,
         )
 
@@ -331,13 +323,18 @@ async def evaluate_job_for_user(
             force_draft=force_draft,
         )
     else:
-        # Enforce immutable programmatic invariants over LLM response
         eval_output.overall_score = round(max(1.0, min(5.0, eval_output.overall_score)), 1)
+        if eval_output.overall_score >= 4.0:
+            eval_output.recommendation = "strong_apply"
+        elif eval_output.overall_score >= 3.0:
+            eval_output.recommendation = "stretch"
+        else:
+            eval_output.recommendation = "skip"
+
         if injection_hits:
             eval_output.legitimacy_signals.prompt_injection_detected = True
             eval_output.legitimacy_signals.injection_snippets = injection_hits
             eval_output.legitimacy_signals.risk_notes.append("Prompt injection payload detected inside JD")
-            # Re-ground score cap against deterministic skill match when injection detected
             det = _deterministic_8block(profile, job, company, list(stories), triage.vector_score, injection_hits, force_draft)
             if eval_output.overall_score > det.overall_score + 0.5:
                 eval_output.overall_score = det.overall_score
@@ -401,13 +398,14 @@ async def generate_gambit_pitch(
     user_id: UUID,
     company: Company,
     signals_text: str,
+    use_deep: bool = False,
     completion_fn: Any = None,
 ) -> dict:
     profile = (
         await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
     ).scalar_one_or_none()
-    summary_text = _profile_to_text(profile) if profile else "Candidate profile"
-    prompt = build_gambit_pitch_prompt(company.name, company.domain, signals_text, summary_text)
+    profile_json = canonical_master_profile_json(profile) if profile else "{}"
+    prompt = build_gambit_pitch_prompt(company.name, company.domain, signals_text, profile_json)
 
     out, model_used, _ = await call_structured_llm(
         db,
@@ -416,7 +414,7 @@ async def generate_gambit_pitch(
         system_prompt="Return strict JSON with keys: subject, body, target_role_hypothesis, grounded_proof_points. Draft-only, zero fabricated facts.",
         user_prompt=prompt,
         schema_cls=GambitPitchOutput,
-        use_deep=False,
+        use_deep=use_deep,
         completion_fn=completion_fn,
     )
     if out is None:
@@ -444,7 +442,4 @@ async def generate_gambit_pitch(
             latency_ms=1,
         )
         await db.commit()
-    else:
-        await db.commit()
-
-    return {"model_used": model_used, "draft_only": True, **out.model_dump()}
+    return {**out.model_dump(), "model_used": model_used}

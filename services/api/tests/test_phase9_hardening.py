@@ -86,3 +86,88 @@ async def test_session_endpoint_and_direct_ats_pill_and_ssrf(
     )
     assert ssrf_scan.status_code == 200
     assert any("SSRF guard blocked" in e for e in ssrf_scan.json()["errors"])
+
+
+async def test_kv_prefix_eeo_truncation_json_retry_and_openai_compatible_byok(
+    client: AsyncClient,
+) -> None:
+    from types import SimpleNamespace
+    from uuid import UUID
+    from pydantic import BaseModel
+    from app.ai.llm_router import call_structured_llm
+    from app.ai.prompts.eval_rubric import canonical_master_profile_json, clean_and_truncate_jd
+    from app.core.database import get_session_factory
+
+    # 1. Canonical MasterProfile JSON prefix determinism
+    fake_prof = SimpleNamespace(
+        headline="Staff Engineer",
+        summary="Built distributed APIs.",
+        years_experience=7,
+        skills_json=["Redis", {"name": "Python"}, "FastAPI"],
+        experiences_json=[{"company": "Acme", "location": "Remote", "title": "Staff Engineer", "dates": "2022-2025", "bullets": ["Cut latency 40%"]}],
+        education_json=[],
+        projects_json=[],
+        proof_points_json=["B", "A"],
+    )
+    j1 = canonical_master_profile_json(fake_prof)
+    j2 = canonical_master_profile_json(fake_prof)
+    assert j1 == j2
+    assert '"skills":["FastAPI","Python","Redis"]' in j1
+
+    # 2. EEO boilerplate stripping & 3500-char truncation
+    long_jd = ("Need Python FastAPI Systems Engineer. " * 140) + "\nEqual Opportunity Employer\nLegal EEO footer here."
+    cleaned = clean_and_truncate_jd(long_jd, max_chars=3500)
+    assert len(cleaned) <= 3503
+    assert "Legal EEO footer" not in cleaned
+
+    # 3. BYOK openai_compatible config + single self-healing JSON retry
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "byok@example.com", "password": "StrongPassword123!", "full_name": "BYOK User"},
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+    uid = UUID(reg.json()["user"]["id"])
+    cfg_res = await client.put(
+        "/api/v1/ai-settings/configs",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={
+            "provider": "openai_compatible",
+            "model_fast": "hiredot-fast",
+            "model_deep": "hiredot-deep",
+            "embedding_model": "gte-modernbert-base",
+            "base_url": "http://10.120.11.164:8000/v1",
+            "api_key": "sk-test-local",
+            "monthly_budget_usd": 25,
+            "is_active": True,
+        },
+    )
+    assert cfg_res.status_code == 200
+    assert cfg_res.json()["provider"] == "openai_compatible"
+
+    class TinySchema(BaseModel):
+        stage: str
+        score: float
+
+    calls = {"n": 0}
+    async def flaky_then_valid(**kwargs):
+        calls["n"] += 1
+        content = "```json\n{bad json" if calls["n"] == 1 else '```json\n{"stage": "interview", "score": 4.5}\n```'
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+            usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+        )
+
+    async with get_session_factory()() as db:
+        out, used_model, meta = await call_structured_llm(
+            db,
+            user_id=uid,
+            feature="email_parse",
+            system_prompt="Return JSON.",
+            user_prompt="Hello",
+            schema_cls=TinySchema,
+            completion_fn=flaky_then_valid,
+        )
+        assert out is not None and out.stage == "interview" and out.score == 4.5
+        assert used_model == "hiredot-fast"
+        assert calls["n"] == 2 and meta["attempts"] == 2

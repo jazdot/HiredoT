@@ -3,7 +3,7 @@ import asyncio
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,6 +43,7 @@ async def list_email_logs(
 @router.post("/inbound", response_model=InboundEmailLogOut, status_code=status.HTTP_201_CREATED)
 async def ingest_inbound_email_for_user(
     payload: InboundEmailIngestRequest,
+    prefer_llm: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> InboundEmailLogOut:
@@ -53,6 +54,7 @@ async def ingest_inbound_email_for_user(
         sender_name=payload.sender_name,
         subject=payload.subject,
         body_text=payload.body_text,
+        prefer_llm=prefer_llm,
     )
     return InboundEmailLogOut.model_validate(log)
 

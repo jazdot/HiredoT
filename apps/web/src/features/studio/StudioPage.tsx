@@ -26,6 +26,8 @@ export function StudioPage() {
   const [customHeadline, setCustomHeadline] = useState("");
   const [customSummary, setCustomSummary] = useState("");
   const [customBulletOverride, setCustomBulletOverride] = useState("");
+  const [useDeepTailor, setUseDeepTailor] = useState(false);
+  const [tailorProgress, setTailorProgress] = useState<{ stage: string; elapsedMs: number } | null>(null);
 
   // MasterProfile form state
   const [headline, setHeadline] = useState("");
@@ -84,7 +86,7 @@ export function StudioPage() {
 
   useEffect(() => {
     if (!activeResume && resumes.length > 0) {
-      setActiveResume(resumes[0]);
+      setActiveResume(resumes.find((r) => r.fact_check_passed) || resumes[0]);
     }
   }, [resumes, activeResume]);
 
@@ -105,6 +107,7 @@ export function StudioPage() {
 
   const tailorMut = useMutation({
     mutationFn: () => {
+      setTailorProgress({ stage: "Queued for local LLM slot...", elapsedMs: 0 });
       if (customJsonMode && profile) {
         const expList = (profile.experiences_json || []).map((e, idx) => ({
           company: e.company,
@@ -125,14 +128,23 @@ export function StudioPage() {
             experience: expList,
             projects: profile.projects_json || [],
           },
+          use_deep: useDeepTailor,
+          onProgress: (stage, elapsedMs) => setTailorProgress({ stage, elapsedMs }),
         });
       }
-      return api.tailorResume({ canonical_job_id: selectedJobId || null });
+      return api.tailorResume({
+        canonical_job_id: selectedJobId || null,
+        use_deep: useDeepTailor,
+        onProgress: (stage, elapsedMs) => setTailorProgress({ stage, elapsedMs }),
+      });
     },
     onSuccess: (res) => {
+      setTailorProgress(null);
       setActiveResume(res);
       qc.invalidateQueries({ queryKey: ["resumes"] });
+      qc.invalidateQueries({ queryKey: ["ai-usage"] });
     },
+    onError: () => setTailorProgress(null),
   });
 
   const createStoryMut = useMutation({
@@ -355,7 +367,16 @@ export function StudioPage() {
                 ))}
               </select>
 
-              <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={useDeepTailor}
+                  onChange={(e) => setUseDeepTailor(e.target.checked)}
+                />
+                Use Deep 32B Model
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={customJsonMode}
@@ -366,7 +387,11 @@ export function StudioPage() {
 
               <Button onClick={() => tailorMut.mutate()} disabled={tailorMut.isPending}>
                 <FileCode2 className="w-4 h-4" />
-                {tailorMut.isPending ? "Verifying & Compiling..." : "Tailor, Verify & Compile PDF"}
+                {tailorMut.isPending
+                  ? tailorProgress
+                    ? `${Math.round(tailorProgress.elapsedMs / 1000)}s · Tailoring...`
+                    : "Verifying & Compiling..."
+                  : "Tailor, Verify & Compile PDF"}
               </Button>
             </div>
 
@@ -422,6 +447,11 @@ export function StudioPage() {
                     <p className="text-xs text-inkSecondary font-mono tabular-nums">
                       Version v{activeResume.version} · ATS Readability:{" "}
                       {activeResume.fact_check_passed ? `${activeResume.ats_parse_score}%` : "Blocked"}
+                      {" · "}Model:{" "}
+                      {String(
+                        (activeResume.fact_check_report_json as Record<string, unknown>)?.tailor_model_used ||
+                          "hiredot-fast"
+                      )}
                     </p>
                   </div>
                 </div>
