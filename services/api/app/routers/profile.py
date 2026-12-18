@@ -13,6 +13,7 @@ from app.core.security import require_scopes
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.models.auth import User
 from app.models.profile import CandidateProfile, StarStory
+from sqlalchemy.orm.attributes import flag_modified
 from app.pdf.typst_compiler import profile_to_master_dict
 from app.schemas.ai import (
     ProfileOut,
@@ -57,8 +58,24 @@ async def update_profile(
         profile = CandidateProfile(user_id=user.id)
         db.add(profile)
 
-    for field_name, val in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for field_name, val in updates.items():
         setattr(profile, field_name, val)
+
+    if "contact_links_json" in updates and payload.contact_links_json is not None:
+        cjson = dict(profile.contact_json or {"full_name": user.full_name, "email": user.email})
+        links = [str(payload.contact_links_json.get(k) or "").strip() for k in ("linkedin_url", "github_url", "portfolio_url")]
+        links = [ln for ln in links if ln]
+        cjson["phone"] = payload.contact_links_json.get("phone") or cjson.get("phone", "")
+        cjson["location"] = payload.contact_links_json.get("city") or cjson.get("location", "")
+        if links:
+            cjson["links"] = links
+        profile.contact_json = cjson
+        flag_modified(profile, "contact_json")
+    if "deal_breakers_json" in updates and payload.deal_breakers_json is not None and "exclude_keywords" in payload.deal_breakers_json:
+        profile.exclude_keywords = [
+            str(k).strip() for k in (payload.deal_breakers_json.get("exclude_keywords") or []) if str(k).strip()
+        ]
 
     profile.profile_embedding = await generate_embedding(db, user.id, _profile_to_text(profile))
     await db.commit()
@@ -199,3 +216,57 @@ async def delete_star_story(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="STAR story not found")
     await db.delete(story)
     await db.commit()
+
+
+@router.get("/autofill-bundle")
+async def get_autofill_bundle(
+    user: User = Depends(require_scopes("profile:read")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return unified autofill bundle combining MasterProfile, contact links, notice period & STAR proofs."""
+    profile = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+    if not profile:
+        return {
+            "full_name": user.full_name,
+            "email": user.email,
+            "phone": "",
+            "location": "",
+            "linkedin_url": "",
+            "github_url": "",
+            "portfolio_url": "",
+            "notice_period_days": None,
+            "visa_status": None,
+            "min_salary": None,
+            "salary_currency": "USD",
+            "skills": [],
+            "verified_stories_count": 0,
+        }
+    cjson = profile.contact_json or {}
+    links_obj = profile.contact_links_json or {}
+    raw_links = cjson.get("links") or []
+    li = links_obj.get("linkedin_url") or next((l for l in raw_links if "linkedin" in str(l).lower()), "")
+    gh = links_obj.get("github_url") or next((l for l in raw_links if "github" in str(l).lower()), "")
+    pf = links_obj.get("portfolio_url") or ""
+    stories_cnt = len(
+        (await db.execute(select(StarStory.id).where(StarStory.user_id == user.id))).scalars().all()
+    )
+    return {
+        "full_name": cjson.get("full_name") or user.full_name,
+        "email": cjson.get("email") or user.email,
+        "phone": links_obj.get("phone") or cjson.get("phone") or "",
+        "location": links_obj.get("city") or cjson.get("location") or "",
+        "linkedin_url": li,
+        "github_url": gh,
+        "portfolio_url": pf,
+        "domain": profile.domain,
+        "seniority_band": profile.seniority_band,
+        "notice_period_days": profile.notice_period_days,
+        "visa_status": profile.visa_status,
+        "min_salary": profile.min_salary,
+        "salary_currency": profile.salary_currency,
+        "headline": profile.headline,
+        "summary": profile.summary,
+        "skills": [s if isinstance(s, str) else s.get("name", "") for s in (profile.skills_json or [])],
+        "deal_breakers": profile.deal_breakers_json or {},
+        "verified_stories_count": stories_cnt,
+    }

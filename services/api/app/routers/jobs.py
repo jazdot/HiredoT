@@ -19,7 +19,7 @@ from app.models.auth import User
 from app.ai.llm_router import generate_embedding, generate_embeddings_batch
 from app.ai.calibration import build_job_embedding_text
 from app.ai.pipeline import _profile_to_text
-from app.models.jobs import CanonicalJob, Company, IngestionRun
+from app.models.jobs import CanonicalJob, Company, CompanyWatchlist, IngestionRun
 from app.models.profile import CandidateProfile
 from app.models.pipeline import Application, ApplicationEvent, JobEvaluation, SavedSearch
 from app.schemas.jobs import (
@@ -157,6 +157,9 @@ async def list_jobs(
     status_filter: str = Query(default="live", alias="status"),
     ats_direct_only: bool = False,
     verified_employer_only: bool = False,
+    watchlist_only: bool = False,
+    strong_fit_only: bool = False,
+    apply_deal_breakers: bool = True,
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -194,6 +197,46 @@ async def list_jobs(
             )
         )
 
+    user = await _optional_user(request, db)
+    watch_ids: set[UUID] = set()
+    if user:
+        watch_ids = set(
+            (await db.execute(select(CompanyWatchlist.company_id).where(CompanyWatchlist.user_id == user.id))).scalars().all()
+        )
+        if apply_deal_breakers:
+            prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+            if prof:
+                db_rules = prof.deal_breakers_json or {}
+                excl_kws = [str(k).strip() for k in (db_rules.get("exclude_keywords") or prof.exclude_keywords or []) if str(k).strip()]
+                for kw in excl_kws[:8]:
+                    pat_kw = f"%{kw}%"
+                    conditions.append(~CanonicalJob.title.ilike(pat_kw))
+                    conditions.append(~CanonicalJob.description_raw.ilike(pat_kw))
+                if db_rules.get("exclude_agencies"):
+                    for ag in ("staffing agency", "recruiting agency", "talent agency"):
+                        conditions.append(~CanonicalJob.description_raw.ilike(f"%{ag}%"))
+                if prof.min_salary:
+                    conditions.append(or_(CanonicalJob.salary_max.is_(None), CanonicalJob.salary_max >= prof.min_salary))
+
+    if watchlist_only:
+        if not watch_ids:
+            return JobFeedResponse(items=[], total=0, limit=limit, offset=offset)
+        conditions.append(CanonicalJob.company_id.in_(watch_ids))
+
+    if strong_fit_only and user:
+        strong_ids = (
+            await db.execute(
+                select(JobEvaluation.canonical_job_id).where(
+                    JobEvaluation.user_id == user.id,
+                    JobEvaluation.overall_score >= 4.0,
+                )
+            )
+        ).scalars().all()
+        if strong_ids:
+            conditions.append(CanonicalJob.id.in_(strong_ids))
+        else:
+            return JobFeedResponse(items=[], total=0, limit=limit, offset=offset)
+
     if conditions:
         stmt = stmt.where(*conditions)
         count_stmt = count_stmt.where(*conditions)
@@ -205,7 +248,6 @@ async def list_jobs(
         )
     ).scalars().all()
 
-    user = await _optional_user(request, db)
     eval_map: dict[UUID, float] = {}
     app_map: dict[UUID, str] = {}
     if user and jobs:
@@ -231,7 +273,9 @@ async def list_jobs(
 
     return JobFeedResponse(
         items=[
-            serialize_job(j, now=now, eval_score=eval_map.get(j.id), app_stage=app_map.get(j.id))
+            (lambda dto: (dto.trust_pills.append("Watchlisted") if j.company_id in watch_ids and "Watchlisted" not in dto.trust_pills else None) or dto)(
+                serialize_job(j, now=now, eval_score=eval_map.get(j.id), app_stage=app_map.get(j.id))
+            )
             for j in jobs
         ],
         total=total,

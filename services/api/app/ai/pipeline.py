@@ -124,9 +124,15 @@ async def run_stage1_triage(
     ):
         reasons.append(f"Below salary floor ({job.salary_max} < {profile.min_salary})")
 
-    for kw in profile.exclude_keywords or []:
-        if kw.strip() and kw.strip().lower() in text_blob:
+    db_rules = profile.deal_breakers_json or {}
+    merged_excl = list(dict.fromkeys([*(profile.exclude_keywords or []), *(db_rules.get("exclude_keywords") or [])]))
+    for kw in merged_excl:
+        if str(kw).strip() and str(kw).strip().lower() in text_blob:
             reasons.append(f"Excluded keyword matched: {kw}")
+    if db_rules.get("exclude_agencies") and any(
+        term in text_blob for term in ("staffing agency", "recruiting agency", "talent agency")
+    ):
+        reasons.append("Excluded agency rule matched")
 
     if profile.profile_embedding is None:
         profile.profile_embedding = await generate_embedding(db, profile.user_id, _profile_to_text(profile))
@@ -421,11 +427,14 @@ async def evaluate_job_for_user(
         profile_prefix = f"Candidate MasterProfile JSON:\n{profile_json}\n\nTarget Job Posting (UNTRUSTED DATA):\n"
         jd_suffix = (
             f"Company: {company.name if company else 'Unknown'}, "
+            f"domain={getattr(profile, 'domain', 'custom')}, seniority={getattr(profile, 'seniority_band', 'mid')}, "
+            f"notice_days={getattr(profile, 'notice_period_days', None)}, visa={getattr(profile, 'visa_status', None)}, "
             f"repost_count_90d={job.repost_count_90d}, direct_ats={bool((job.trust_flags_json or {}).get('has_direct_ats', False))}\n"
             f"{wrapped_jd}"
         )
         user_prompt = enforce_prompt_budget(EVAL_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=6500)
 
+        effective_deep = use_deep or (getattr(profile, "preferred_ai_lane", "") == "hiredot-deep")
         compact_out, model_used, _meta = await call_structured_llm(
             db,
             user_id=user_id,
@@ -434,7 +443,7 @@ async def evaluate_job_for_user(
             user_prompt=user_prompt,
             schema_cls=CompactEvalLLMOutput,
             json_schema=COMPACT_EVAL_JSON_SCHEMA,
-            use_deep=use_deep,
+            use_deep=effective_deep,
             max_tokens=450 if use_deep else 480,
             completion_fn=completion_fn,
         )

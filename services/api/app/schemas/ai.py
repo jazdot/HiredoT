@@ -25,6 +25,16 @@ class ProfileUpdateRequest(BaseModel):
     projects_json: list[dict[str, Any]] | None = None
     certifications_json: list[Any] | None = None
     proof_points_json: list[Any] | None = None
+    domain: str | None = None
+    seniority_band: str | None = None
+    search_tempo: str | None = None
+    notice_period_days: int | None = None
+    deal_breakers_json: dict[str, Any] | None = None
+    contact_links_json: dict[str, Any] | None = None
+    preferred_ai_lane: str | None = None
+    alert_prefs_json: dict[str, Any] | None = None
+    onboarding_step: int | None = None
+    completed_jit_modules: list[str] | None = None
 
 
 class ProfileOut(BaseModel):
@@ -49,6 +59,17 @@ class ProfileOut(BaseModel):
     projects_json: list
     certifications_json: list
     proof_points_json: list
+    domain: str = "custom"
+    seniority_band: str = "mid"
+    search_tempo: str = "selective_upgrade"
+    notice_period_days: int | None = None
+    deal_breakers_json: dict = Field(default_factory=dict)
+    contact_links_json: dict = Field(default_factory=dict)
+    preferred_ai_lane: str = "hiredot-fast"
+    alert_prefs_json: dict = Field(default_factory=dict)
+    onboarding_completed_at: datetime | None = None
+    onboarding_step: int = 0
+    completed_jit_modules: list = Field(default_factory=list)
     updated_at: datetime
 
 

@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { JitSetupBanner } from "../../components/JitSetupBanner";
 import { BookmarkPlus, ExternalLink, Filter, RefreshCw, Search, Sparkles, Trash2, Zap } from "lucide-react";
 import { api } from "../../api/client";
 import type { CanonicalJobDTO } from "../../api/types";
@@ -16,24 +18,49 @@ import { EvaluationDrawer } from "../evaluation/EvaluationDrawer";
 
 export function FeedPage() {
   const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const trackParam = searchParams.get("track") || "";
+  const jobParam = searchParams.get("job") || "";
+
   const [q, setQ] = useState("");
-  const [fresh2h, setFresh2h] = useState(false);
+  const [fresh2h, setFresh2h] = useState(trackParam === "fresh_2h");
   const [workMode, setWorkMode] = useState("");
-  const [atsDirectOnly, setAtsDirectOnly] = useState(false);
+  const [atsDirectOnly, setAtsDirectOnly] = useState(trackParam === "ats_direct");
+  const [watchlistOnly, setWatchlistOnly] = useState(trackParam === "watchlist");
+  const [strongFitOnly, setStrongFitOnly] = useState(trackParam === "strong_fit");
   const [selectedJob, setSelectedJob] = useState<CanonicalJobDTO | null>(null);
   const [saveSearchName, setSaveSearchName] = useState("");
 
+  useEffect(() => {
+    setFresh2h(trackParam === "fresh_2h");
+    setAtsDirectOnly(trackParam === "ats_direct");
+    setWatchlistOnly(trackParam === "watchlist");
+    setStrongFitOnly(trackParam === "strong_fit");
+  }, [trackParam]);
+
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ["jobs", { q, fresh2h, workMode, atsDirectOnly }],
+    queryKey: ["jobs", { q, fresh2h, workMode, atsDirectOnly, watchlistOnly, strongFitOnly }],
     queryFn: () =>
       api.listJobs({
         q: q || undefined,
         fresh_2h: fresh2h,
         work_mode: workMode || undefined,
         ats_direct_only: atsDirectOnly,
+        watchlist_only: watchlistOnly,
+        strong_fit_only: strongFitOnly,
         limit: 30,
       }),
   });
+
+  useEffect(() => {
+    if (!jobParam) return;
+    const match = data?.items?.find((j) => j.id === jobParam);
+    if (match) {
+      setSelectedJob(match);
+    } else if (!selectedJob || selectedJob.id !== jobParam) {
+      api.getJob(jobParam).then(setSelectedJob).catch(() => {});
+    }
+  }, [jobParam, data?.items]);
 
   const { data: savedSearches = [] } = useQuery({
     queryKey: ["saved-searches"],
@@ -83,6 +110,8 @@ export function FeedPage() {
         </div>
         <OptimisticIndicator active={isFetching && !isLoading} label="Syncing feed..." />
       </div>
+
+      <JitSetupBanner moduleId="feed_comp" />
 
       {/* Filter Bar */}
       <Card className="p-3 sm:p-4 space-y-3">
@@ -191,6 +220,8 @@ export function FeedPage() {
                 setFresh2h(false);
                 setWorkMode("");
                 setAtsDirectOnly(false);
+                setWatchlistOnly(false);
+                setStrongFitOnly(false);
               }}
             >
               Reset Filters

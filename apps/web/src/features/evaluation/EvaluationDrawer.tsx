@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, FileCheck2, ShieldAlert, Sparkles, X } from "lucide-react";
 import { api } from "../../api/client";
+import { JitSetupBanner } from "../../components/JitSetupBanner";
 import type { CanonicalJobDTO } from "../../api/types";
 import { Button, Card, OptimisticIndicator, TrustPill } from "../../components/ui";
 
@@ -137,6 +138,8 @@ export function EvaluationDrawer({
             }
           />
         </div>
+
+        <JitSetupBanner moduleId="eval_rules" />
 
         {isLoading && <p className="text-xs text-inkSecondary">Checking cached evaluation...</p>}
 

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { UserDTO } from "../api/types";
 
@@ -30,7 +31,16 @@ const AuthContext = createContext<AuthCtx>({
   refreshUser: async () => {},
 });
 
+function clearSessionClientState() {
+  try {
+    sessionStorage.removeItem("hiredot_onboarding_skipped");
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
   const [user, setUser] = useState<UserDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [registrationMode, setRegistrationMode] = useState<"invite_only" | "open">("open");
@@ -54,11 +64,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = async (email: string, password: string) => {
+    qc.clear();
+    clearSessionClientState();
     const res = await api.login({ email, password });
     setUser(res.user);
   };
 
   const codeLogin = async (code: string) => {
+    qc.clear();
+    clearSessionClientState();
     const res = await api.codeLogin({ code });
     setUser(res.user);
   };
@@ -70,6 +84,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     role: "candidate" | "employer",
     inviteCode?: string
   ) => {
+    qc.clear();
+    clearSessionClientState();
     const res = await api.register({
       email,
       password,
@@ -81,8 +97,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    await api.logout();
-    setUser(null);
+    try {
+      await api.logout();
+    } finally {
+      qc.clear();
+      clearSessionClientState();
+      setUser(null);
+    }
   };
 
   return (

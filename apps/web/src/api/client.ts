@@ -8,10 +8,15 @@ import type {
   ApiKeyDTO,
   ApplicationDTO,
   AuthTokenResponseDTO,
+  AutofillBundleDTO,
+  CandidateOnboardingPatchDTO,
+  CandidateOnboardingResponseDTO,
   CandidateProfileDTO,
   CanonicalJobDTO,
   CompanySummaryDTO,
   ContactDTO,
+  EmployerOnboardingPatchDTO,
+  EmployerOnboardingResponseDTO,
   InboundEmailLogDTO,
   InterviewDTO,
   JobCaptureRequestDTO,
@@ -19,6 +24,9 @@ import type {
   JobEvaluationDTO,
   JobFeedResponseDTO,
   NotificationDTO,
+  OnboardingStateDTO,
+  ParsedResumeDraftDTO,
+  RunnerLogsResponseDTO,
   SavedSearchDTO,
   StarStoryDTO,
   TailoredResumeDTO,
@@ -104,6 +112,40 @@ export const api = {
   updateMe: (body: Partial<UserDTO>) =>
     rawRequest<UserDTO>("/api/v1/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
 
+  // Progressive Onboarding & Readiness
+  getOnboardingState: () => rawRequest<OnboardingStateDTO>("/api/v1/onboarding/state"),
+  switchRole: (role: "candidate" | "employer") =>
+    rawRequest<{ role: "candidate" | "employer" }>("/api/v1/onboarding/role", {
+      method: "POST",
+      body: JSON.stringify({ role }),
+    }),
+  parseResume: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return rawRequest<ParsedResumeDraftDTO>("/api/v1/onboarding/parse-resume", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  patchCandidateOnboarding: (body: CandidateOnboardingPatchDTO) =>
+    rawRequest<CandidateOnboardingResponseDTO>("/api/v1/onboarding/candidate", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  patchEmployerOnboarding: (body: EmployerOnboardingPatchDTO) =>
+    rawRequest<EmployerOnboardingResponseDTO>("/api/v1/onboarding/employer", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  // Ops & Runner
+  getRunnerLogs: (limit = 30) => rawRequest<RunnerLogsResponseDTO>(`/api/v1/ops/runner-logs?limit=${limit}`),
+  triggerOpsScanNow: () =>
+    rawRequest<{ status: string; jobs_found: number; jobs_new: number; jobs_deduped: number; errors: string[] }>(
+      "/api/v1/ops/scan-now",
+      { method: "POST" }
+    ),
+
   // API Keys
   listApiKeys: () => rawRequest<ApiKeyDTO[]>("/api/v1/auth/api-keys"),
   createApiKey: (body: { name: string; scopes: string[]; expires_days?: number }) =>
@@ -131,10 +173,26 @@ export const api = {
     rawRequest<AccessCodeDTO>(`/api/v1/admin/access-codes/${id}/revoke`, { method: "POST" }),
 
   // Jobs & Feed
-  listJobs: (params: Record<string, string | boolean | number | undefined>) => {
+  listJobs: (params: {
+    q?: string;
+    fresh_2h?: boolean;
+    work_mode?: string;
+    country?: string;
+    status?: string;
+    ats_direct_only?: boolean;
+    verified_employer_only?: boolean;
+    watchlist_only?: boolean;
+    strong_fit_only?: boolean;
+    apply_deal_breakers?: boolean;
+    limit?: number;
+    offset?: number;
+    [k: string]: string | boolean | number | undefined;
+  }) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== "" && v !== false) qs.set(k, String(v));
+      if (v !== undefined && v !== "" && (v !== false || k === "apply_deal_breakers")) {
+        qs.set(k, String(v));
+      }
     });
     return rawRequest<JobFeedResponseDTO>(`/api/v1/jobs?${qs.toString()}`);
   },
@@ -255,6 +313,7 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  getAutofillBundle: () => rawRequest<AutofillBundleDTO>("/api/v1/profile/autofill-bundle"),
   listStories: () => rawRequest<StarStoryDTO[]>("/api/v1/profile/star-stories"),
   createStory: (body: Partial<StarStoryDTO>) =>
     rawRequest<StarStoryDTO>("/api/v1/profile/star-stories", {

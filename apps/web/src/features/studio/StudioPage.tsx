@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { AlertOctagon, CheckCircle2, Download, FileCode2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { api } from "../../api/client";
 import { PdfPreviewCanvas } from "../../components/PdfPreviewCanvas";
+import { JitSetupBanner } from "../../components/JitSetupBanner";
 import type { CandidateProfileDTO, ExperienceItemDTO, TailoredResumeDTO } from "../../api/types";
 import {
   Button,
@@ -209,6 +210,8 @@ export function StudioPage() {
           ))}
         </div>
       </div>
+
+      <JitSetupBanner moduleId="studio_proof" />
 
       {tab === "profile" && (
         <Card className="p-4 sm:p-6 space-y-4">

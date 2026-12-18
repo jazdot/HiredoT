@@ -13,7 +13,7 @@ from app.core.database import get_db
 from app.core.security import AuthContext, get_auth_context
 from app.models.jobs import CanonicalJob, Company
 from app.models.pipeline import Application, ApplicationEvent
-from app.models.profile import StarStory
+from app.models.profile import CandidateProfile, StarStory
 from app.routers.jobs import K_ANONYMITY_MIN_SAMPLES, serialize_job
 
 router = APIRouter(tags=["mcp"])
@@ -74,6 +74,11 @@ MCP_TOOLS = [
             "properties": {"company_name_or_id": {"type": "string"}},
             "required": ["company_name_or_id"],
         },
+    },
+    {
+        "name": "get_profile_summary",
+        "description": "Get candidate domain, seniority band, salary floor, notice period, visa status, and deal breakers.",
+        "inputSchema": {"type": "object", "properties": {}},
     },
 ]
 
@@ -211,6 +216,25 @@ async def _dispatch_tool(
                 else None
             ),
             "response_sample_count": comp.response_sample_count,
+        }
+
+    if name == "get_profile_summary":
+        prof = (
+            await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))
+        ).scalar_one_or_none()
+        if not prof:
+            return {"configured": False}
+        return {
+            "headline": prof.headline,
+            "domain": prof.domain,
+            "seniority_band": prof.seniority_band,
+            "search_tempo": prof.search_tempo,
+            "min_salary": prof.min_salary,
+            "salary_currency": prof.salary_currency,
+            "notice_period_days": prof.notice_period_days,
+            "visa_status": prof.visa_status,
+            "deal_breakers": prof.deal_breakers_json or {},
+            "completed_jit_modules": prof.completed_jit_modules or [],
         }
 
     raise ValueError(f"Unknown MCP tool: {name}")

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
+from app.core.ssrf import validate_public_http_url
 from app.core.security import require_roles
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.ingestion.deduplicator import IncomingJobPayload, get_or_create_company, upsert_canonical_job
@@ -165,6 +166,10 @@ async def sync_employer_ats(
     ).scalar_one_or_none()
     if not ep:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Employer profile not configured")
+    try:
+        validate_public_http_url(careers_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"ATS URL blocked: {exc}") from exc
     company = await db.get(Company, ep.company_id)
     bridge = AtsBridgeClient()
     scan = await bridge.scan_company(

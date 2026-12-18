@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { JitSetupBanner } from "../../components/JitSetupBanner";
 import { ShieldCheck } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
@@ -8,6 +10,9 @@ import { Button, Card, EmptyState, SkeletonList, TrustPill } from "../../compone
 export function EmployerPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const empTrack = searchParams.get("emp_track") || "all";
+  const empView = searchParams.get("view") || "roles";
 
   const [companyName, setCompanyName] = useState("");
   const [domain, setDomain] = useState("");
@@ -89,6 +94,8 @@ export function EmployerPage() {
           Post direct roles and commit to the 14-day On-Time SLA pledge for the Brushed Gold badge.
         </p>
       </div>
+
+      <JitSetupBanner moduleId="employer_pipeline" />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card className="p-4 space-y-3">
@@ -218,11 +225,20 @@ export function EmployerPage() {
       </Card>
 
       <Card className="p-4 space-y-2">
-        <h2 className="text-sm font-bold text-inkPrimary">Your Published Roles</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-inkPrimary">
+            {empView === "applicants"
+              ? "Verified Direct Roles & Applicants"
+              : empView === "sla"
+              ? "SLA Tracked Roles"
+              : "Your Published Roles"}
+          </h2>
+          <span className="text-[11px] font-mono text-inkMuted uppercase">{empTrack}</span>
+        </div>
         {jobs.length === 0 ? (
           <p className="text-xs text-inkSecondary">No direct roles published yet.</p>
         ) : (
-          jobs.map((j) => (
+          jobs.filter((j) => empTrack === "all" || (empTrack === "closed" ? j.status !== "live" : j.status === "live")).map((j) => (
             <div key={j.id} className="p-2.5 rounded bg-canvas border border-borderSubtle flex items-center justify-between text-xs">
               <span className="font-semibold text-inkPrimary">{j.title}</span>
               <div className="flex gap-1.5">

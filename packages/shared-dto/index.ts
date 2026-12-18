@@ -129,6 +129,30 @@ export interface ExperienceItemDTO {
   bullets: string[];
 }
 
+export interface DealBreakersDTO {
+  exclude_keywords?: string[];
+  exclude_agencies?: boolean;
+  min_fit_score?: number;
+  [k: string]: unknown;
+}
+
+export interface ContactLinksDTO {
+  phone?: string;
+  city?: string;
+  linkedin_url?: string;
+  github_url?: string;
+  portfolio_url?: string;
+  [k: string]: unknown;
+}
+
+export interface AlertPrefsDTO {
+  push_enabled?: boolean;
+  email_digest?: boolean;
+  webhook_url?: string;
+  quiet_hours?: string;
+  [k: string]: unknown;
+}
+
 export interface CandidateProfileDTO {
   id: string;
   user_id: string;
@@ -155,7 +179,199 @@ export interface CandidateProfileDTO {
   projects_json: Array<{ name: string; description?: string; bullets?: string[] }>;
   certifications_json: Array<string | { name: string; issuer?: string; date?: string }>;
   proof_points_json: Array<string | { statement?: string; text?: string }>;
+  domain?: string;
+  seniority_band?: string;
+  search_tempo?: string;
+  notice_period_days?: number | null;
+  deal_breakers_json?: DealBreakersDTO;
+  contact_links_json?: ContactLinksDTO;
+  preferred_ai_lane?: string;
+  alert_prefs_json?: AlertPrefsDTO;
+  onboarding_completed_at?: string | null;
+  onboarding_step?: number;
+  completed_jit_modules?: string[];
   updated_at: string;
+}
+
+export interface ReadinessItemDTO {
+  id: string;
+  label: string;
+  completed: boolean;
+  target_route: string;
+  jit_module: string | null;
+}
+
+export interface RecommendedCompanyDTO {
+  id: string;
+  slug: string;
+  name: string;
+  domain: string | null;
+  ats_provider: string | null;
+  on_time_sla_badge: boolean;
+  watchlisted: boolean;
+}
+
+export interface EmployerProfileDTO {
+  id: string;
+  company_id: string;
+  company_name: string;
+  domain: string;
+  industry: string;
+  team_size: string;
+  hiring_locations: string[];
+  ats_board_url: string | null;
+  sla_committed_days: number;
+  default_stages_json: string[];
+  screening_defaults_json: Record<string, unknown>;
+  on_time_sla_badge: boolean;
+  onboarding_completed: boolean;
+  completed_jit_modules: string[];
+}
+
+export interface OnboardingStateDTO {
+  role: UserRole;
+  onboarding_completed: boolean;
+  onboarding_step: number;
+  completed_jit_modules: string[];
+  readiness_score: number;
+  readiness_items: ReadinessItemDTO[];
+  recommended_companies: RecommendedCompanyDTO[];
+  recommended_roles: string[];
+  watchlist_company_ids: string[];
+  live_jobs_count: number;
+  fresh_jobs_count: number;
+  profile: CandidateProfileDTO;
+  employer_profile: EmployerProfileDTO | null;
+}
+
+export interface ParsedResumeDraftDTO {
+  full_name: string;
+  headline: string;
+  summary: string;
+  domain: string;
+  years_experience: number | null;
+  seniority_band: string;
+  skills: string[];
+  target_roles: string[];
+  experiences: ExperienceItemDTO[];
+  education: Array<{ degree?: string; field?: string; institution?: string; dates?: string }>;
+  projects: Array<{ name: string; description?: string; bullets?: string[] }>;
+  contact_links: {
+    email?: string;
+    phone?: string;
+    city?: string;
+    linkedin_url?: string;
+    github_url?: string;
+    portfolio_url?: string;
+  };
+  raw_chars: number;
+}
+
+export interface CandidateOnboardingPatchDTO {
+  domain?: string;
+  seniority_band?: string;
+  search_tempo?: string;
+  notice_period_days?: number | null;
+  years_experience?: number | null;
+  headline?: string;
+  summary?: string;
+  target_roles?: string[];
+  target_locations?: string[];
+  work_modes?: string[];
+  min_salary?: number | null;
+  salary_currency?: string;
+  visa_status?: string | null;
+  skills_json?: Array<string | { name: string }>;
+  experiences_json?: ExperienceItemDTO[];
+  education_json?: Array<{ degree?: string; field?: string; institution?: string; dates?: string }>;
+  projects_json?: Array<{ name: string; description?: string; bullets?: string[] }>;
+  deal_breakers_json?: DealBreakersDTO;
+  contact_links_json?: ContactLinksDTO;
+  preferred_ai_lane?: string;
+  alert_prefs_json?: AlertPrefsDTO;
+  onboarding_step?: number;
+  complete_onboarding?: boolean;
+  complete_jit_module?: string;
+  watchlist_company_ids?: string[];
+  custom_watchlist_companies?: string[];
+}
+
+export interface CandidateOnboardingResponseDTO {
+  profile: CandidateProfileDTO;
+  onboarding_completed: boolean;
+  readiness_score: number;
+  readiness_items: ReadinessItemDTO[];
+  watchlist_company_ids: string[];
+  matched_jobs_count: number;
+  fresh_jobs_count: number;
+}
+
+export interface EmployerOnboardingPatchDTO {
+  company_name?: string;
+  domain?: string;
+  industry?: string;
+  team_size?: string;
+  hiring_locations?: string[];
+  ats_board_url?: string | null;
+  preview_ats?: boolean;
+  sla_committed_days?: number;
+  default_stages_json?: string[];
+  screening_defaults_json?: Record<string, unknown>;
+  complete_onboarding?: boolean;
+  complete_jit_module?: string;
+}
+
+export interface EmployerOnboardingResponseDTO {
+  configured: boolean;
+  company_id: string;
+  company_name: string;
+  domain: string;
+  industry: string;
+  team_size: string;
+  ats_board_url: string | null;
+  sla_committed_days: number;
+  on_time_sla_badge: boolean;
+  preview_jobs_count: number;
+  preview_provider: string | null;
+  onboarding_completed: boolean;
+  completed_jit_modules: string[];
+}
+
+export interface RunnerLogEntryDTO {
+  ts: string;
+  source: string;
+  level: string;
+  message: string;
+  line: string;
+}
+
+export interface RunnerLogsResponseDTO {
+  runner_status: string;
+  runs_24h: number;
+  live_jobs: number;
+  watchlisted_companies: number;
+  logs: RunnerLogEntryDTO[];
+}
+
+export interface AutofillBundleDTO {
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedin_url: string;
+  github_url: string;
+  portfolio_url: string;
+  domain?: string;
+  seniority_band?: string;
+  notice_period_days: number | null;
+  visa_status: string | null;
+  min_salary: number | null;
+  salary_currency: string;
+  headline?: string;
+  summary?: string;
+  skills: string[];
+  deal_breakers?: DealBreakersDTO;
+  verified_stories_count: number;
 }
 
 export interface JobEvaluationDTO {
@@ -283,7 +499,6 @@ export interface StarStoryDTO {
   verified_at: string | null;
   created_at: string;
 }
-
 
 export interface AccessCodeDTO {
   id: string;

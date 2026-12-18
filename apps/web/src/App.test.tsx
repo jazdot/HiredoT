@@ -5,8 +5,60 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import App from "./App";
 import { SafeHtml, TrustPill } from "./components/ui";
+import { JitSetupBanner } from "./components/JitSetupBanner";
+import { CockpitPage } from "./features/cockpit/CockpitPage";
 import { EvaluationDrawer } from "./features/evaluation/EvaluationDrawer";
-import type { CanonicalJobDTO, JobEvaluationDTO } from "./api/types";
+import { OnboardingFlow } from "./features/onboarding/OnboardingFlow";
+import type { CanonicalJobDTO, JobEvaluationDTO, OnboardingStateDTO } from "./api/types";
+
+function makeMockOnboardingState(overrides: Partial<OnboardingStateDTO> = {}): OnboardingStateDTO {
+  return {
+    role: "candidate",
+    onboarding_completed: false,
+    onboarding_step: 0,
+    completed_jit_modules: [],
+    readiness_score: 33,
+    readiness_items: [
+      { id: "core_profile", label: "Core Profile & Domain", completed: true, target_route: "/ops?tab=profile", jit_module: null },
+      { id: "feed_comp", label: "Compensation & Notice Floor", completed: false, target_route: "/feed", jit_module: "feed_comp" },
+    ],
+    recommended_companies: [
+      { id: "comp-1", slug: "ontime-labs", name: "OnTime Labs", domain: "ontime.dev", ats_provider: "greenhouse", on_time_sla_badge: true, watchlisted: false },
+    ],
+    recommended_roles: ["Senior Backend Engineer", "Distributed Systems Engineer"],
+    watchlist_company_ids: [],
+    live_jobs_count: 12,
+    fresh_jobs_count: 3,
+    profile: {
+      id: "prof-1",
+      user_id: "user-1",
+      headline: "Senior Backend Engineer",
+      summary: "",
+      target_roles: [],
+      target_locations: ["Remote"],
+      work_modes: ["remote"],
+      exclude_keywords: [],
+      min_salary: null,
+      salary_currency: "USD",
+      years_experience: 6,
+      visa_status: null,
+      contact_json: {},
+      skills_json: ["Python", "FastAPI"],
+      experiences_json: [],
+      education_json: [],
+      projects_json: [],
+      certifications_json: [],
+      proof_points_json: [],
+      domain: "backend",
+      seniority_band: "senior",
+      search_tempo: "selective_upgrade",
+      completed_jit_modules: [],
+      updated_at: "2026-12-18T00:00:00Z",
+    },
+    employer_profile: null,
+    ...overrides,
+  };
+}
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -14,11 +66,12 @@ beforeEach(() => {
     vi.fn(async () => new Response(JSON.stringify({ detail: "Auth required" }), { status: 401 }))
   );
   localStorage.clear();
+  sessionStorage.clear();
   document.documentElement.classList.remove("dark");
 });
 
-describe("HiredoT Web App (Gate 6)", () => {
-  it("renders AuthPage with stacked brand logo and switches theme Light/Dark", async () => {
+describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
+  it("renders AuthPage with stacked brand logo and switches theme via button & pull-cord", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.getByAltText("HiredoT — Hired On Time")).toBeInTheDocument();
@@ -26,7 +79,7 @@ describe("HiredoT Web App (Gate 6)", () => {
     const toggle = screen.getByLabelText("Toggle theme");
     fireEvent.click(toggle);
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId("lamp-pull-cord"));
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
@@ -133,7 +186,19 @@ describe("HiredoT Web App (Gate 6)", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify([fakeEval]), { status: 200, headers: { "Content-Type": "application/json" } }))
+      vi.fn(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes("/api/v1/onboarding/state")) {
+          return new Response(JSON.stringify(makeMockOnboardingState()), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify([fakeEval]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      })
     );
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -161,5 +226,125 @@ describe("HiredoT Web App (Gate 6)", () => {
     fireEvent.click(screen.getByTestId("toggle-temp-key"));
     expect(screen.getByPlaceholderText("hdt_gst_...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign In with Access Key" })).toBeInTheDocument();
+  });
+
+  it("renders OnboardingFlow steps cleanly and persists Skip state", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify(makeMockOnboardingState()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <OnboardingFlow />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-flow")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Continue as Candidate/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("resume-upload-input")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("skip-onboarding-btn"));
+    expect(sessionStorage.getItem("hiredot_onboarding_skipped")).toBe("1");
+  });
+
+  it("renders JitSetupBanner when incomplete and hides when completed", async () => {
+    let completed: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify(makeMockOnboardingState({ completed_jit_modules: completed })), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+    );
+
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc1}>
+        <JitSetupBanner moduleId="feed_comp" />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("jit-banner-feed_comp")).toBeInTheDocument();
+    });
+    unmount();
+
+    completed = ["feed_comp"];
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc2}>
+        <JitSetupBanner moduleId="feed_comp" />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("jit-banner-feed_comp")).toBeNull();
+    });
+  });
+
+  it("renders CockpitPage Executive Cockpit cards and Readiness scorecard", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes("/api/v1/onboarding/state")) {
+          return new Response(JSON.stringify(makeMockOnboardingState({ onboarding_completed: true })), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (s.includes("/api/v1/jobs")) {
+          return new Response(JSON.stringify({ items: [], total: 12, limit: 15, offset: 0 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (s.includes("/api/v1/analytics/overview")) {
+          return new Response(
+            JSON.stringify({
+              total_applications: 0,
+              stage_counts: {},
+              median_response_hours: null,
+              conversion_by_channel: {},
+              conversion_by_ats: {},
+              conversion_by_score_band: {},
+              top_rejection_gaps: [],
+              daily_streak_days: 4,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <CockpitPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Executive Cockpit" })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/On-Time Momentum & Readiness/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("33% complete")).toBeInTheDocument();
   });
 });

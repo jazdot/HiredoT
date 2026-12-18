@@ -25,6 +25,7 @@ dependencies = [
     "beautifulsoup4>=4.12.3",
     "nh3>=0.2.19",
     "python-jobspy",
+    "python-docx>=1.2.0",
 ]
 
 [project.optional-dependencies]

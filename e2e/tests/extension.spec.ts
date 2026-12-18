@@ -2,10 +2,12 @@ import { test, expect, chromium } from "@playwright/test";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cleanupE2eDb, getInviteCode } from "../e2e-helpers.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXT_DIST = path.resolve(__dirname, "../../apps/extension/dist");
 const API_ORIGIN = "http://localhost:8088";
+const INVITE_CODE = getInviteCode();
 
 test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and non-submit autofill", async () => {
   const rawJd =
@@ -50,8 +52,10 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
     ],
   });
 
+  const ts = Date.now().toString().slice(-6);
+  const extEmail = `e2e-ext-${ts}@example.com`;
+
   try {
-    // 1. Resolve extensionId dynamically from service worker
     let [sw] = context.serviceWorkers();
     if (!sw) {
       sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
@@ -59,12 +63,28 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
     const extensionId = sw.url().split("/")[2];
     expect(extensionId).toBeTruthy();
 
-    // 2. Create real scoped hdt_ API key via live API
-    const loginResp = await context.request.post(`${API_ORIGIN}/api/v1/auth/login`, {
-      data: { email: "demo@hiredot.app", password: "HiredoT2026!" },
+    // Register isolated canary user + set contact phone via Phase 11 endpoint
+    const regResp = await context.request.post(`${API_ORIGIN}/api/v1/auth/register`, {
+      data: {
+        email: extEmail,
+        password: "HiredoT2026!",
+        full_name: "Alex Mercer",
+        role: "candidate",
+        invite_code: INVITE_CODE,
+      },
     });
-    expect(loginResp.status()).toBe(200);
-    const { access_token } = await loginResp.json();
+    expect(regResp.status()).toBe(201);
+    const { access_token } = await regResp.json();
+
+    const profResp = await context.request.patch(`${API_ORIGIN}/api/v1/onboarding/candidate`, {
+      headers: { Authorization: `Bearer ${access_token}` },
+      data: {
+        headline: "Principal Systems Engineer",
+        contact_links_json: { phone: "+1-415-555-0192", city: "Remote" },
+        complete_onboarding: true,
+      },
+    });
+    expect(profResp.status()).toBe(200);
 
     const keyName = `mv3-e2e-${Date.now()}`;
     const keyResp = await context.request.post(`${API_ORIGIN}/api/v1/auth/api-keys`, {
@@ -78,12 +98,12 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
     const { raw_key, id: keyId } = await keyResp.json();
     expect(raw_key.startsWith("hdt_")).toBe(true);
 
-    // 3. Open realistic job posting fixture tab
+    // Open fixture tab
     const jobPage = await context.newPage();
     await jobPage.goto(fixtureUrl);
     await expect(jobPage.locator("h1.app-title")).toHaveText("Principal Systems Engineer (MV3 E2E)");
 
-    // 4. Open extension popup & verify confirmation card + raw JD + Fit preview + Capture
+    // Open extension popup & verify confirmation card + raw JD + Fit preview + Capture
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${extensionId}/popup.html`);
 
@@ -99,13 +119,19 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
     await popup.getByRole("button", { name: "Save to HiredoT" }).click();
     await expect(popup.getByTestId("extension-status")).toContainText(/Captured|Merged/i);
 
-    // Verify job persisted in live HiredoT API & renders in Web UI
+    // Verify job persisted in live Web UI
     const webPage = await context.newPage();
-    await webPage.goto(API_ORIGIN);
+    await webPage.goto(`${API_ORIGIN}/feed`);
+    if (await webPage.getByPlaceholder("alex@example.com").isVisible().catch(() => false)) {
+      await webPage.getByPlaceholder("alex@example.com").fill(extEmail);
+      await webPage.getByPlaceholder("••••••••").fill("HiredoT2026!");
+      await webPage.getByRole("button", { name: "Sign In", exact: true }).click();
+      await webPage.goto(`${API_ORIGIN}/feed`);
+    }
     await webPage.getByPlaceholder("Search title, stack, or company...").fill("Principal Systems Engineer (MV3 E2E)");
     await expect(webPage.getByText("Principal Systems Engineer (MV3 E2E)").first()).toBeVisible();
 
-    // 5. Trigger extension autofill -> verify fields filled AND submitCount === 0
+    // Trigger extension autofill -> verify fields filled AND submitCount === 0
     await popup.bringToFront();
     await popup.getByRole("button", { name: "Autofill (No Submit)" }).click();
     await expect(popup.getByTestId("extension-status")).toContainText(/Stopped strictly before Submit/i);
@@ -118,17 +144,17 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
       submitClickCount: (window as unknown as { __submitClickCount: number }).__submitClickCount,
     }));
     expect(formState.fullName).toBe("Alex Mercer");
-    expect(formState.email).toBe("demo@hiredot.app");
+    expect(formState.email).toBe(extEmail);
     expect(formState.phone).toBe("+1-415-555-0192");
     expect(formState.submitCount).toBe(0);
     expect(formState.submitClickCount).toBe(0);
 
-    // Clean up test API key
     await context.request.delete(`${API_ORIGIN}/api/v1/auth/api-keys/${keyId}`, {
       headers: { Authorization: `Bearer ${access_token}` },
     });
   } finally {
     await context.close();
     fixtureServer.close();
+    cleanupE2eDb();
   }
 });

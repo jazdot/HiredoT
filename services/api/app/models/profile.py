@@ -3,7 +3,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +34,37 @@ class CandidateProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     certifications_json: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     proof_points_json: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     profile_embedding: Mapped[list[float] | None] = mapped_column(Vector(768))
+
+    # Phase 11 Unified Onboarding, Target Compass, JIT & Alert Settings
+    domain: Mapped[str] = mapped_column(
+        String(64), default="custom", server_default=text("'custom'"), nullable=False
+    )
+    seniority_band: Mapped[str] = mapped_column(
+        String(32), default="mid", server_default=text("'mid'"), nullable=False
+    )
+    search_tempo: Mapped[str] = mapped_column(
+        String(32), default="selective_upgrade", server_default=text("'selective_upgrade'"), nullable=False
+    )
+    notice_period_days: Mapped[int | None] = mapped_column(Integer)
+    deal_breakers_json: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    contact_links_json: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    preferred_ai_lane: Mapped[str] = mapped_column(
+        String(32), default="hiredot-fast", server_default=text("'hiredot-fast'"), nullable=False
+    )
+    alert_prefs_json: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_step: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    completed_jit_modules: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
 
 
 class StarStory(Base, UUIDPrimaryKeyMixin, TimestampMixin):

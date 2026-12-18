@@ -54,10 +54,23 @@ class TailoredResumeContent(BaseModel):
 
 
 def profile_to_master_dict(profile: CandidateProfile) -> dict[str, Any]:
+    contact = dict(profile.contact_json or {})
+    clinks = getattr(profile, "contact_links_json", None) or {}
+    if clinks.get("phone") and not contact.get("phone"):
+        contact["phone"] = clinks["phone"]
+    if clinks.get("city") and not contact.get("location"):
+        contact["location"] = clinks["city"]
+    merged_links = list(contact.get("links") or [])
+    for k in ("linkedin_url", "github_url", "portfolio_url"):
+        val = (clinks.get(k) or "").strip()
+        if val and val not in merged_links:
+            merged_links.append(val)
+    if merged_links:
+        contact["links"] = merged_links
     return {
         "headline": profile.headline,
         "summary": profile.summary,
-        "contact_json": profile.contact_json or {},
+        "contact_json": contact,
         "skills_json": profile.skills_json or [],
         "experiences_json": profile.experiences_json or [],
         "education_json": profile.education_json or [],

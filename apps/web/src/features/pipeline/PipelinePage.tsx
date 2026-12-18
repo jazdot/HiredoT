@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, ExternalLink, KanbanSquare, List, MessageSquare, RotateCcw, X } from "lucide-react";
 import { api } from "../../api/client";
+import { JitSetupBanner } from "../../components/JitSetupBanner";
 import type { ApplicationDTO, ApplicationStage } from "../../api/types";
 import {
   Button,
@@ -102,6 +103,8 @@ export function PipelinePage() {
           </div>
         </div>
       </div>
+
+      <JitSetupBanner moduleId="pipeline_sync" />
 
       {isLoading ? (
         <SkeletonList count={4} />

@@ -10,28 +10,35 @@ export function cn(...parts: Array<string | false | null | undefined>) {
 export function Button({
   variant = "primary",
   size = "md",
+  pill = false,
   className,
   children,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "ghost" | "danger" | "gold";
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
+  pill?: boolean;
 }) {
   const base =
-    "inline-flex items-center justify-center gap-1.5 font-medium transition-colors rounded-md focus:outline-none focus:ring-2 focus:ring-gold/50 disabled:opacity-50 disabled:cursor-not-allowed";
+    "dotrade-press inline-flex items-center justify-center gap-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-gold/50 disabled:opacity-50 disabled:cursor-not-allowed";
   const sizes = {
-    sm: "text-xs px-2.5 py-1.5",
-    md: "text-sm px-3.5 py-2",
+    sm: "text-xs px-3 py-1.5",
+    md: "text-sm px-4 py-2",
+    lg: "text-sm px-5 py-2.5",
   };
   const variants = {
-    primary: "bg-[#18181B] text-[#F4F1EA] hover:bg-[#27272A] dark:bg-[#F4F1EA] dark:text-[#18181B] dark:hover:bg-[#E5E0D5]",
+    primary:
+      "bg-[#18181B] text-[#F4F1EA] hover:bg-[#27272A] dark:bg-[#F4F1EA] dark:text-[#18181B] dark:hover:bg-[#E5E0D5]",
     secondary: "bg-surface border border-borderStrong text-inkPrimary hover:bg-subtle",
     ghost: "text-inkSecondary hover:bg-subtle hover:text-inkPrimary",
     danger: "bg-statusDanger text-white hover:opacity-90",
-    gold: "bg-goldSoft border border-gold/40 text-gold hover:bg-gold/15",
+    gold: "bg-goldSoft border border-gold/40 text-[#7A5714] dark:text-gold hover:bg-gold/15",
   };
   return (
-    <button className={cn(base, sizes[size], variants[variant], className)} {...props}>
+    <button
+      className={cn(base, sizes[size], variants[variant], pill ? "rounded-full" : "rounded-xl", className)}
+      {...props}
+    >
       {children}
     </button>
   );
@@ -43,14 +50,95 @@ export function Card({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
+    <div className={cn("dotrade-card", className)} {...props}>
+      {children}
+    </div>
+  );
+}
+
+export function SegmentedMeter({
+  percent,
+  segments = 12,
+  tone = "onyx",
+  className,
+}: {
+  percent: number;
+  segments?: number;
+  tone?: "onyx" | "gold" | "live";
+  className?: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const filled = Math.round((clamped / 100) * segments);
+  const fillClass =
+    tone === "gold"
+      ? "bg-gold"
+      : tone === "live"
+      ? "bg-statusLive"
+      : "bg-inkPrimary";
+  return (
+    <div className={cn("flex items-center gap-1", className)} aria-label={`${clamped}% complete`}>
+      {Array.from({ length: segments }).map((_, idx) => (
+        <span
+          key={idx}
+          className={cn(
+            "h-2 flex-1 rounded-full transition-colors duration-200",
+            idx < filled ? fillClass : "bg-subtle"
+          )}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function PillTrack<T extends string>({
+  items,
+  value,
+  onChange,
+  size = "md",
+  className,
+}: {
+  items: Array<{ id: T; label: string; count?: number | string }>;
+  value: T;
+  onChange: (id: T) => void;
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  return (
     <div
       className={cn(
-        "bg-surface border border-borderSubtle rounded-lg shadow-[0_1px_2px_rgba(24,24,27,0.04)]",
+        "inline-flex items-center gap-1 p-1 rounded-full bg-subtle border border-borderSubtle overflow-x-auto max-w-full",
         className
       )}
-      {...props}
     >
-      {children}
+      {items.map((item) => {
+        const active = item.id === value;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onChange(item.id)}
+            className={cn(
+              "dotrade-press shrink-0 inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap",
+              size === "sm" ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-xs",
+              active
+                ? "bg-surface text-inkPrimary shadow-sm"
+                : "text-inkSecondary hover:text-inkPrimary"
+            )}
+          >
+            <span>{item.label}</span>
+            {item.count !== undefined && (
+              <span
+                className={cn(
+                  "font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full",
+                  active ? "bg-subtle text-inkPrimary" : "text-inkMuted"
+                )}
+              >
+                {item.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -58,7 +146,7 @@ export function Card({
 export function TrustPill({ label }: { label: string }) {
   const lower = label.toLowerCase();
   let style = "bg-subtle text-inkSecondary border-borderSubtle";
-  if (lower.includes("fresh") || lower.includes("on-time") || lower.includes("4.5")) {
+  if (lower.includes("fresh") || lower.includes("on-time") || lower.includes("4.5") || lower.includes("watchlist")) {
     style = "bg-goldSoft text-[#7A5714] dark:text-gold border-gold/40 font-semibold";
   } else if (lower.includes("live") || lower.includes("direct ats") || lower.includes("replies")) {
     style = "bg-statusLive/10 text-statusLive border-statusLive/25";
@@ -68,7 +156,7 @@ export function TrustPill({ label }: { label: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center px-2 py-0.5 text-[11px] font-mono tabular-nums rounded border",
+        "inline-flex items-center px-2.5 py-0.5 text-[11px] font-mono tabular-nums rounded-full border",
         style
       )}
     >
@@ -83,16 +171,16 @@ export function SkeletonList({ count = 4 }: { count?: number }) {
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
-          className="bg-surface border border-borderSubtle rounded-lg p-4 animate-pulse space-y-2.5"
+          className="dotrade-card p-5 space-y-3"
         >
           <div className="flex items-center justify-between gap-4">
-            <div className="h-4 w-52 bg-subtle rounded" />
-            <div className="h-5 w-20 bg-subtle rounded" />
+            <div className="h-4 w-56 animate-shimmer rounded-full" />
+            <div className="h-5 w-20 animate-shimmer rounded-full" />
           </div>
-          <div className="h-3 w-36 bg-subtle rounded" />
+          <div className="h-3 w-40 animate-shimmer rounded-full" />
           <div className="flex gap-2 pt-1">
-            <div className="h-4 w-24 bg-subtle rounded" />
-            <div className="h-4 w-28 bg-subtle rounded" />
+            <div className="h-5 w-24 animate-shimmer rounded-full" />
+            <div className="h-5 w-28 animate-shimmer rounded-full" />
           </div>
         </div>
       ))}
