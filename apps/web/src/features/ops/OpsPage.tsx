@@ -21,7 +21,7 @@ import { AnalyticsPage } from "../analytics/AnalyticsPage";
 import { SettingsPage } from "../settings/SettingsPage";
 import { ProfileSetupPanel } from "../settings/ProfileSetupPanel";
 
-type OpsTab = "crm" | "analytics" | "logs" | "access" | "profile" | "settings";
+type OpsTab = "logs" | "profile" | "settings" | "access" | "crm" | "analytics";
 
 const DURATION_PRESETS = [
   { label: "1h", hours: 1 },
@@ -32,14 +32,14 @@ const DURATION_PRESETS = [
   { label: "30d", hours: 720 },
 ];
 
-export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
+export function OpsPage({ defaultTab = "logs" }: { defaultTab?: OpsTab }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const paramTab = searchParams.get("tab") as OpsTab | null;
   const activeTab: OpsTab =
-    paramTab && ["crm", "analytics", "logs", "access", "profile", "settings"].includes(paramTab)
+    paramTab && ["logs", "profile", "settings", "access", "crm", "analytics"].includes(paramTab)
       ? paramTab
       : defaultTab;
 
@@ -118,17 +118,18 @@ export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-access-codes"] }),
   });
 
+  // Flattened Ops sub-tabs (CRM & Analytics have dedicated dock icons; keep accessible via deep link)
   const tabItems = useMemo(() => {
     const items: Array<{ id: OpsTab; label: string }> = [
-      { id: "crm", label: "CRM" },
-      { id: "analytics", label: "Analytics" },
       { id: "logs", label: "Runner & Logs" },
+      { id: "profile", label: "Profile & Setup" },
+      { id: "settings", label: "Settings" },
     ];
-    if (isAdmin) items.push({ id: "access", label: "Access Directory" });
-    items.push({ id: "profile", label: "Profile & Setup" });
-    items.push({ id: "settings", label: "Settings" });
+    if (isAdmin) items.splice(1, 0, { id: "access", label: "Access Directory" });
+    if (activeTab === "crm") items.push({ id: "crm", label: "CRM" });
+    if (activeTab === "analytics") items.push({ id: "analytics", label: "Analytics" });
     return items;
-  }, [isAdmin]);
+  }, [isAdmin, activeTab]);
 
   const filteredCodes = accessCodes.filter(
     (c) => statusFilter === "all" || c.status === statusFilter
@@ -140,10 +141,15 @@ export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
         <div>
           <h1 className="text-xl font-bold text-inkPrimary">Ops Command Center</h1>
           <p className="text-xs text-inkSecondary">
-            CRM dossiers, conversion telemetry, live scanner logs, access keys &amp; profile hub.
+            Scanner telemetry, profile calibration hub, BYOK routing &amp; access directory.
           </p>
         </div>
-        <PillTrack items={tabItems} value={activeTab} onChange={setTab} size="sm" />
+        {/* Scroll container with subtle edge fade */}
+        <div className="relative max-w-full">
+          <div className="overflow-x-auto pb-1 pr-4">
+            <PillTrack items={tabItems} value={activeTab} onChange={setTab} size="sm" />
+          </div>
+        </div>
       </div>
 
       {activeTab === "crm" && <CrmPage />}
@@ -367,7 +373,6 @@ export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
             </div>
           </Card>
 
-          {/* Slide-up Bottom Sheet */}
           {sheetOpen && (
             <div
               className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -420,7 +425,7 @@ export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Label</label>
+                      <label className="block text-xs font-medium text-inkSecondary mb-1">Label</label>
                       <input
                         required
                         value={acLabel}
@@ -430,7 +435,7 @@ export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Max Uses</label>
+                      <label className="block text-xs font-medium text-inkSecondary mb-1">Max Uses</label>
                       <input
                         type="number"
                         min={1}
@@ -443,7 +448,7 @@ export function OpsPage({ defaultTab = "crm" }: { defaultTab?: OpsTab }) {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-inkSecondary mb-1.5">Duration Preset</label>
+                    <label className="block text-xs font-medium text-inkSecondary mb-1.5">Duration Preset</label>
                     <div className="flex flex-wrap gap-1.5 mb-2">
                       {DURATION_PRESETS.map((d) => (
                         <button

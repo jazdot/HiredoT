@@ -104,10 +104,22 @@ async def trigger_watchlist_scan_now(
         await db.execute(select(CompanyWatchlist.company_id).where(CompanyWatchlist.user_id == user.id))
     ).scalars().all()
     if watch_ids:
-        companies = (await db.execute(select(Company).where(Company.id.in_(watch_ids)))).scalars().all()
+        companies = (
+            await db.execute(
+                select(Company).where(
+                    Company.id.in_(watch_ids),
+                    Company.ats_provider.is_not(None),
+                    Company.ats_board_token.is_not(None),
+                )
+            )
+        ).scalars().all()
     else:
         companies = (
-            await db.execute(select(Company).where(Company.ats_provider.is_not(None)).limit(3))
+            await db.execute(
+                select(Company)
+                .where(Company.ats_provider.is_not(None), Company.ats_board_token.is_not(None))
+                .limit(3)
+            )
         ).scalars().all()
 
     run = IngestionRun(

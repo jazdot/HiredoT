@@ -5,19 +5,20 @@ import gsap from "gsap";
 import {
   ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
-  CheckCircle2,
   FileUp,
+  Moon,
   Plus,
   Rocket,
   ShieldCheck,
   Sparkles,
-  UserCheck,
+  Sun,
   X,
 } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
+import { useTheme } from "../../context/ThemeContext";
+import { HiredoTLogo } from "../../components/HiredoTLogo";
 import { Button, Card, ErrorState, SegmentedMeter, SkeletonList, TrustPill, cn } from "../../components/ui";
 
 const DOMAINS = [
@@ -56,6 +57,7 @@ export function OnboardingFlow({
   onSkip?: () => void;
 } = {}) {
   const { user, refreshUser } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const stepRef = useRef<HTMLDivElement | null>(null);
@@ -65,10 +67,11 @@ export function OnboardingFlow({
     queryFn: api.getOnboardingState,
   });
 
-  const [step, setStep] = useState<number>(0);
-  const [chosenRole, setChosenRole] = useState<"candidate" | "employer">(
-    user?.role === "employer" ? "employer" : "candidate"
-  );
+  // Start directly on Step 1 of 3 when user role is already set (eliminates redundant Role Fork step)
+  const initialRole: "candidate" | "employer" =
+    user?.role === "employer" ? "employer" : "candidate";
+  const [chosenRole, setChosenRole] = useState<"candidate" | "employer">(initialRole);
+  const [step, setStep] = useState<number>(1);
 
   // Candidate state
   const [headline, setHeadline] = useState("");
@@ -157,10 +160,11 @@ export function OnboardingFlow({
 
   const roleMut = useMutation({
     mutationFn: (role: "candidate" | "employer") => api.switchRole(role),
-    onSuccess: async () => {
+    onSuccess: async (res) => {
+      setChosenRole(res.role);
+      setStep(1);
       await refreshUser();
       qc.invalidateQueries({ queryKey: ["onboarding-state"] });
-      setStep(1);
     },
   });
 
@@ -250,690 +254,727 @@ export function OnboardingFlow({
     navigate("/cockpit");
   };
 
-  if (isLoading) return <SkeletonList count={3} />;
-  if (isError) return <ErrorState message={(error as Error).message} onRetry={() => refetch()} />;
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-canvas p-6 flex items-center justify-center">
+        <div className="w-full max-w-3xl">
+          <SkeletonList count={3} />
+        </div>
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div className="min-h-screen bg-canvas p-6 flex items-center justify-center">
+        <div className="w-full max-w-3xl">
+          <ErrorState message={(error as Error).message} onRetry={() => refetch()} />
+        </div>
+      </div>
+    );
+  }
 
-  const totalSteps = 3;
-  const pct = Math.min(100, Math.round((step / totalSteps) * 100));
+  const pct = Math.min(100, Math.round((step / 3) * 100));
+  const otherRole = chosenRole === "candidate" ? "employer" : "candidate";
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5" data-testid="onboarding-flow">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <span className="text-[11px] font-mono uppercase tracking-wider text-gold font-semibold">
-            60-Second Calibration · Step {step + 1} of 4
+    <div
+      className="min-h-screen bg-canvas text-inkPrimary flex flex-col"
+      data-testid="onboarding-flow"
+    >
+      {/* Distraction-Free Dedicated Top Header (no AppShell bars/docks/bottom nav) */}
+      <header className="w-full border-b border-borderSubtle bg-surface/85 backdrop-blur-sm px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <HiredoTLogo variant="horizontal" className="h-7 w-auto" />
+        <div className="flex items-center gap-2 sm:gap-3">
+          <span className="px-2.5 py-1 rounded-full bg-goldSoft border border-gold/40 text-[11px] font-mono font-semibold text-[#7A5714] dark:text-gold whitespace-nowrap tabular-nums">
+            Step {step} of 3
           </span>
-          <h1 className="text-xl font-bold text-inkPrimary">Configure Your HiredoT Workspace</h1>
+          {user?.role !== "admin" && user?.role !== "guest" && (
+            <button
+              type="button"
+              data-testid="switch-onboarding-role"
+              disabled={roleMut.isPending}
+              onClick={() => roleMut.mutate(otherRole)}
+              className="hidden sm:inline-block text-xs font-medium text-inkSecondary hover:text-inkPrimary underline whitespace-nowrap"
+            >
+              Switch to {otherRole === "employer" ? "Employer" : "Candidate"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+            className="w-8 h-8 rounded-full border border-borderSubtle bg-canvas text-inkSecondary hover:text-inkPrimary flex items-center justify-center"
+          >
+            {theme === "dark" ? <Sun className="w-3.5 h-3.5 text-gold" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            data-testid="skip-onboarding-btn"
+            onClick={handleSkip}
+            className="dotrade-press px-3 py-1 rounded-full text-xs font-medium bg-subtle text-inkSecondary hover:text-inkPrimary whitespace-nowrap"
+          >
+            Skip for now
+          </button>
         </div>
-        <button
-          type="button"
-          data-testid="skip-onboarding-btn"
-          onClick={handleSkip}
-          className="dotrade-press px-3 py-1.5 rounded-full text-xs font-medium bg-subtle text-inkSecondary hover:text-inkPrimary"
-        >
-          Skip for now
-        </button>
-      </div>
+      </header>
 
-      <SegmentedMeter percent={pct} segments={4} tone="gold" />
-
-      <div ref={stepRef}>
-        {/* STEP 0: Workspace / Role Choice */}
-        {step === 0 && (
-          <Card className="p-6 space-y-5">
-            <div>
-              <h2 className="text-base font-bold text-inkPrimary">Choose Primary Workspace</h2>
-              <p className="text-xs text-inkSecondary mt-1">
-                Everything syncs cleanly to your profile hub and unlocks role-specific tools.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                {
-                  id: "candidate" as const,
-                  title: "Job Seeker / Candidate",
-                  desc: "First-mover job radar, 8-block evaluation, fact-checked Typst CVs & CRM.",
-                  icon: UserCheck,
-                },
-                {
-                  id: "employer" as const,
-                  title: "Hiring Team / Employer",
-                  desc: "Post direct verified roles, sync public ATS boards, & earn On-Time SLA badge.",
-                  icon: Building2,
-                },
-              ].map((opt) => {
-                const Icon = opt.icon;
-                const active = chosenRole === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-testid={`select-role-${opt.id}`}
-                    onClick={() => setChosenRole(opt.id)}
-                    className={cn(
-                      "dotrade-press p-4 rounded-2xl border text-left space-y-2 transition-colors",
-                      active ? "border-gold bg-goldSoft/45" : "border-borderSubtle bg-canvas hover:border-borderStrong"
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <Icon className={cn("w-5 h-5", active ? "text-gold" : "text-inkSecondary")} />
-                      {active && <CheckCircle2 className="w-4 h-4 text-gold" />}
-                    </div>
-                    <p className="text-sm font-bold text-inkPrimary">{opt.title}</p>
-                    <p className="text-xs text-inkSecondary">{opt.desc}</p>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex justify-end">
-              <Button
-                pill
-                disabled={roleMut.isPending}
-                onClick={() => {
-                  if (user?.role === "admin" || user?.role === "guest" || user?.role === chosenRole) {
-                    setStep(1);
-                  } else {
-                    roleMut.mutate(chosenRole);
-                  }
-                }}
+      <main className="flex-1 w-full max-w-3xl mx-auto p-4 sm:p-6 space-y-5 my-auto">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-xl font-bold text-inkPrimary">
+              {chosenRole === "employer" ? "Employer Studio Calibration" : "Candidate Workspace Calibration"}
+            </h1>
+            {user?.role !== "admin" && user?.role !== "guest" && (
+              <button
+                type="button"
+                onClick={() => roleMut.mutate(otherRole)}
+                className="sm:hidden text-[11px] font-medium text-inkSecondary underline whitespace-nowrap"
               >
-                Continue as {chosenRole === "employer" ? "Employer" : "Candidate"} <ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
+                Switch to {otherRole === "employer" ? "Employer" : "Candidate"}
+              </button>
+            )}
+          </div>
+          <SegmentedMeter percent={pct} segments={3} tone="gold" />
+        </div>
 
-        {/* CANDIDATE STEP 1: PDF/DOCX Quick-Parse OR Domain & Seniority Chips */}
-        {step === 1 && chosenRole === "candidate" && (
-          <Card className="p-6 space-y-5">
-            <div>
-              <h2 className="text-base font-bold text-inkPrimary">Drop Resume or Pick Domain</h2>
-              <p className="text-xs text-inkSecondary mt-1">
-                Upload a PDF/DOCX to pre-fill skills &amp; seniority in seconds, or select chips manually.
-              </p>
-            </div>
-
-            <label className="block p-4 rounded-2xl border-2 border-dashed border-borderStrong bg-canvas/60 hover:border-gold cursor-pointer transition-colors">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <FileUp className="w-5 h-5 text-gold shrink-0" />
-                  <div>
-                    <p className="text-xs font-semibold text-inkPrimary">
-                      {parseMut.isPending ? "Extracting skills & timeline..." : "Upload Resume (PDF or DOCX <= 5 MB)"}
-                    </p>
-                    <p className="text-[11px] text-inkMuted">Stays strictly inside HiredoT; review before saving.</p>
-                  </div>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-subtle text-xs font-medium text-inkPrimary self-start sm:self-center">
-                  Choose File
-                </span>
-              </div>
-              <input
-                type="file"
-                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                data-testid="resume-upload-input"
-                className="sr-only"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) parseMut.mutate(file);
-                }}
-              />
-            </label>
-            {parseStatus && <p className="text-xs font-mono text-statusLive">{parseStatus}</p>}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-inkSecondary mb-1">Current / Target Headline</label>
-                <input
-                  value={headline}
-                  onChange={(e) => setHeadline(e.target.value)}
-                  placeholder="Senior Backend & Distributed Systems Engineer"
-                  className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                />
-              </div>
+        <div ref={stepRef}>
+          {/* CANDIDATE STEP 1 of 3: PDF/DOCX Quick-Parse OR Domain & Seniority Chips */}
+          {step === 1 && chosenRole === "candidate" && (
+            <Card className="p-5 sm:p-6 space-y-5">
               <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1">Years Experience</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={yearsExp}
-                  onChange={(e) => setYearsExp(e.target.value)}
-                  placeholder="6"
-                  className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                />
+                <h2 className="text-base font-bold text-inkPrimary">Drop Resume or Pick Domain</h2>
+                <p className="text-xs text-inkSecondary mt-1">
+                  Upload a PDF/DOCX to pre-fill skills &amp; seniority in seconds, or select chips manually.
+                </p>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1.5">Primary Domain</label>
-              <div className="flex flex-wrap gap-1.5">
-                {DOMAINS.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => setDomain(d.id)}
-                    className={cn(
-                      "dotrade-press px-3 py-1.5 rounded-full text-xs font-medium border",
-                      domain === d.id
-                        ? "bg-inkPrimary text-canvas border-inkPrimary"
-                        : "bg-canvas border-borderSubtle text-inkSecondary hover:text-inkPrimary"
-                    )}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1.5">Seniority Band</label>
-              <div className="flex flex-wrap gap-1.5">
-                {SENIORITIES.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSeniority(s.id)}
-                    className={cn(
-                      "dotrade-press px-3 py-1.5 rounded-full text-xs font-medium border",
-                      seniority === s.id
-                        ? "bg-goldSoft border-gold text-[#7A5714] dark:text-gold font-semibold"
-                        : "bg-canvas border-borderSubtle text-inkSecondary"
-                    )}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1.5">Core Skills</label>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {skills.map((sk) => (
-                  <span
-                    key={sk}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-subtle text-xs text-inkPrimary border border-borderSubtle"
-                  >
-                    {sk}
-                    <button
-                      type="button"
-                      onClick={() => setSkills(skills.filter((s) => s !== sk))}
-                      className="text-inkMuted hover:text-statusDanger"
-                      aria-label={`Remove ${sk}`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+              <label className="block p-4 rounded-2xl border-2 border-dashed border-borderStrong bg-canvas/60 hover:border-gold cursor-pointer transition-colors">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <FileUp className="w-5 h-5 text-gold shrink-0" />
+                    <div>
+                      <p className="text-xs font-semibold text-inkPrimary">
+                        {parseMut.isPending ? "Extracting skills & timeline..." : "Upload Resume (PDF or DOCX <= 5 MB)"}
+                      </p>
+                      <p className="text-[11px] text-inkMuted">Stays strictly inside HiredoT; review before saving.</p>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-subtle text-xs font-medium text-inkPrimary self-start sm:self-center whitespace-nowrap">
+                    Choose File
                   </span>
-                ))}
-              </div>
-              <div className="flex gap-2">
+                </div>
                 <input
-                  value={newSkill}
-                  onChange={(e) => setNewSkill(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && newSkill.trim()) {
-                      e.preventDefault();
-                      if (!skills.includes(newSkill.trim())) setSkills([...skills, newSkill.trim()]);
-                      setNewSkill("");
-                    }
+                  type="file"
+                  accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  data-testid="resume-upload-input"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) parseMut.mutate(file);
                   }}
-                  placeholder="Add skill (e.g. Kubernetes, PyTorch)..."
-                  className="flex-1 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
                 />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  pill
-                  onClick={() => {
-                    if (newSkill.trim() && !skills.includes(newSkill.trim())) {
-                      setSkills([...skills, newSkill.trim()]);
-                      setNewSkill("");
-                    }
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add
-                </Button>
+              </label>
+              {parseStatus && <p className="text-xs font-mono text-statusLive">{parseStatus}</p>}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">Current / Target Headline</label>
+                  <input
+                    value={headline}
+                    onChange={(e) => setHeadline(e.target.value)}
+                    placeholder="Senior Backend & Distributed Systems Engineer"
+                    className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">Years Experience</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={yearsExp}
+                    onChange={(e) => setYearsExp(e.target.value)}
+                    placeholder="6"
+                    className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <Button variant="ghost" size="sm" onClick={() => setStep(0)}>
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
-              </Button>
-              <Button pill onClick={() => setStep(2)}>
-                Next: Target Compass <ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
-
-        {/* CANDIDATE STEP 2: Target Compass */}
-        {step === 2 && chosenRole === "candidate" && (
-          <Card className="p-6 space-y-5">
-            <div>
-              <h2 className="text-base font-bold text-inkPrimary">Target Roles &amp; Search Tempo</h2>
-              <p className="text-xs text-inkSecondary mt-1">
-                Drives Stage-1 vector ranking, work-mode filters, and first-mover alerts.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1.5">Suggested &amp; Selected Roles</label>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {Array.from(new Set([...(state?.recommended_roles || []), ...targetRoles])).map((r) => {
-                  const selected = targetRoles.includes(r);
-                  return (
+              <div>
+                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Primary Domain</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {DOMAINS.map((d) => (
                     <button
-                      key={r}
+                      key={d.id}
                       type="button"
-                      onClick={() =>
-                        setTargetRoles(selected ? targetRoles.filter((x) => x !== r) : [...targetRoles, r])
-                      }
+                      onClick={() => setDomain(d.id)}
                       className={cn(
-                        "dotrade-press px-3 py-1.5 rounded-full text-xs font-medium border",
-                        selected
+                        "dotrade-press px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap",
+                        domain === d.id
                           ? "bg-inkPrimary text-canvas border-inkPrimary"
                           : "bg-canvas border-borderSubtle text-inkSecondary hover:text-inkPrimary"
                       )}
                     >
-                      {selected ? "✓ " : "+ "}
-                      {r}
+                      {d.label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-              <div className="flex gap-2">
-                <input
-                  value={newRoleText}
-                  onChange={(e) => setNewRoleText(e.target.value)}
-                  placeholder="Add custom target role title..."
-                  className="flex-1 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  pill
-                  onClick={() => {
-                    if (newRoleText.trim() && !targetRoles.includes(newRoleText.trim())) {
-                      setTargetRoles([...targetRoles, newRoleText.trim()]);
-                      setNewRoleText("");
-                    }
-                  }}
-                >
-                  Add Role
-                </Button>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Work Modes</label>
+                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Seniority Band</label>
                 <div className="flex flex-wrap gap-1.5">
-                  {["remote", "hybrid", "onsite"].map((wm) => {
-                    const active = workModes.includes(wm);
-                    return (
-                      <button
-                        key={wm}
-                        type="button"
-                        onClick={() =>
-                          setWorkModes(active ? workModes.filter((x) => x !== wm) : [...workModes, wm])
-                        }
-                        className={cn(
-                          "dotrade-press px-3.5 py-1.5 rounded-full text-xs font-medium capitalize border",
-                          active
-                            ? "bg-goldSoft border-gold text-[#7A5714] dark:text-gold font-semibold"
-                            : "bg-canvas border-borderSubtle text-inkSecondary"
-                        )}
-                      >
-                        {wm}
-                      </button>
-                    );
-                  })}
+                  {SENIORITIES.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSeniority(s.id)}
+                      className={cn(
+                        "dotrade-press px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap",
+                        seniority === s.id
+                          ? "bg-goldSoft border-gold text-[#7A5714] dark:text-gold font-semibold"
+                          : "bg-canvas border-borderSubtle text-inkSecondary"
+                      )}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
                 </div>
               </div>
+
               <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Preferred Locations</label>
-                <input
-                  value={locationsText}
-                  onChange={(e) => setLocationsText(e.target.value)}
-                  placeholder="Remote, San Francisco, London"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1.5">Search Tempo</label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {TEMPOS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTempo(t.id)}
-                    className={cn(
-                      "dotrade-press p-3 rounded-2xl border text-left space-y-1",
-                      tempo === t.id ? "border-gold bg-goldSoft/40" : "border-borderSubtle bg-canvas"
-                    )}
-                  >
-                    <p className="text-xs font-bold text-inkPrimary">{t.label}</p>
-                    <p className="text-[11px] text-inkSecondary">{t.desc}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-2">
-              <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
-              </Button>
-              <Button pill onClick={() => setStep(3)}>
-                Next: Dream Watchlist <ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
-
-        {/* CANDIDATE STEP 3: Dream Companies & Launchpad Payoff */}
-        {step === 3 && chosenRole === "candidate" && (
-          <Card className="p-6 space-y-5">
-            {!launchResult ? (
-              <>
-                <div>
-                  <h2 className="text-base font-bold text-inkPrimary">Dream Companies Watchlist</h2>
-                  <p className="text-xs text-inkSecondary mt-1">
-                    Watched teams get priority direct-ATS scanning and gold Watchlisted badges in your feed.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1">
-                  {(state?.recommended_companies || []).map((c) => {
-                    const checked = selectedWatchlist.includes(c.id);
-                    return (
+                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Core Skills</label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {skills.map((sk) => (
+                    <span
+                      key={sk}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-subtle text-xs text-inkPrimary border border-borderSubtle"
+                    >
+                      {sk}
                       <button
-                        key={c.id}
                         type="button"
-                        onClick={() =>
-                          setSelectedWatchlist(
-                            checked ? selectedWatchlist.filter((id) => id !== c.id) : [...selectedWatchlist, c.id]
-                          )
-                        }
-                        className={cn(
-                          "dotrade-press p-3 rounded-2xl border text-left flex items-center justify-between gap-2",
-                          checked ? "border-gold bg-goldSoft/40" : "border-borderSubtle bg-canvas"
-                        )}
+                        onClick={() => setSkills(skills.filter((s) => s !== sk))}
+                        className="text-inkMuted hover:text-statusDanger"
+                        aria-label={`Remove ${sk}`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-inkPrimary truncate">{c.name}</p>
-                          <p className="text-[11px] font-mono text-inkMuted truncate">
-                            {c.ats_provider || "Direct ATS"} {c.on_time_sla_badge ? "· On-Time SLA" : ""}
-                          </p>
-                        </div>
-                        {checked && <Check className="w-4 h-4 text-gold shrink-0" />}
+                        <X className="w-3 h-3" />
                       </button>
-                    );
-                  })}
+                    </span>
+                  ))}
                 </div>
-
-                <div className="flex flex-wrap gap-2 items-center">
+                <div className="flex gap-2">
                   <input
-                    value={customCompanyText}
-                    onChange={(e) => setCustomCompanyText(e.target.value)}
-                    placeholder="Add custom dream company..."
-                    className="flex-1 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                    value={newSkill}
+                    onChange={(e) => setNewSkill(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && newSkill.trim()) {
+                        e.preventDefault();
+                        if (!skills.includes(newSkill.trim())) setSkills([...skills, newSkill.trim()]);
+                        setNewSkill("");
+                      }
+                    }}
+                    placeholder="Add skill (e.g. Kubernetes, PyTorch)..."
+                    className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
                   />
                   <Button
                     type="button"
                     size="sm"
                     variant="secondary"
                     pill
+                    className="whitespace-nowrap shrink-0"
                     onClick={() => {
-                      if (customCompanyText.trim() && !customCompanies.includes(customCompanyText.trim())) {
-                        setCustomCompanies([...customCompanies, customCompanyText.trim()]);
-                        setCustomCompanyText("");
+                      if (newSkill.trim() && !skills.includes(newSkill.trim())) {
+                        setSkills([...skills, newSkill.trim()]);
+                        setNewSkill("");
                       }
                     }}
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Team
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Add</span>
                   </Button>
                 </div>
-                {customCompanies.length > 0 && (
+              </div>
+
+              <div className="flex items-center justify-end pt-2">
+                <Button
+                  pill
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  onClick={() => setStep(2)}
+                >
+                  <span>Next: Target Compass</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          {/* CANDIDATE STEP 2 of 3: Target Compass */}
+          {step === 2 && chosenRole === "candidate" && (
+            <Card className="p-5 sm:p-6 space-y-5">
+              <div>
+                <h2 className="text-base font-bold text-inkPrimary">Target Roles &amp; Search Tempo</h2>
+                <p className="text-xs text-inkSecondary mt-1">
+                  Drives Stage-1 vector ranking, work-mode filters, and first-mover alerts.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Suggested &amp; Selected Roles</label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {Array.from(new Set([...(state?.recommended_roles || []), ...targetRoles])).map((r) => {
+                    const selected = targetRoles.includes(r);
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() =>
+                          setTargetRoles(selected ? targetRoles.filter((x) => x !== r) : [...targetRoles, r])
+                        }
+                        className={cn(
+                          "dotrade-press px-3 py-1.5 rounded-full text-xs font-medium border",
+                          selected
+                            ? "bg-inkPrimary text-canvas border-inkPrimary"
+                            : "bg-canvas border-borderSubtle text-inkSecondary hover:text-inkPrimary"
+                        )}
+                      >
+                        {selected ? "✓ " : "+ "}
+                        {r}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={newRoleText}
+                    onChange={(e) => setNewRoleText(e.target.value)}
+                    placeholder="Add custom target role title..."
+                    className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    pill
+                    className="whitespace-nowrap shrink-0"
+                    onClick={() => {
+                      if (newRoleText.trim() && !targetRoles.includes(newRoleText.trim())) {
+                        setTargetRoles([...targetRoles, newRoleText.trim()]);
+                        setNewRoleText("");
+                      }
+                    }}
+                  >
+                    <span>Add Role</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1.5">Work Modes</label>
                   <div className="flex flex-wrap gap-1.5">
-                    {customCompanies.map((cc) => (
-                      <TrustPill key={cc} label={`Watchlist: ${cc}`} />
+                    {["remote", "hybrid", "onsite"].map((wm) => {
+                      const active = workModes.includes(wm);
+                      return (
+                        <button
+                          key={wm}
+                          type="button"
+                          onClick={() =>
+                            setWorkModes(active ? workModes.filter((x) => x !== wm) : [...workModes, wm])
+                          }
+                          className={cn(
+                            "dotrade-press px-3.5 py-1.5 rounded-full text-xs font-medium capitalize border",
+                            active
+                              ? "bg-goldSoft border-gold text-[#7A5714] dark:text-gold font-semibold"
+                              : "bg-canvas border-borderSubtle text-inkSecondary"
+                          )}
+                        >
+                          {wm}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1.5">Preferred Locations</label>
+                  <input
+                    value={locationsText}
+                    onChange={(e) => setLocationsText(e.target.value)}
+                    placeholder="Remote, San Francisco, London"
+                    className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-inkSecondary mb-1.5">Search Tempo</label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {TEMPOS.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTempo(t.id)}
+                      className={cn(
+                        "dotrade-press p-3 rounded-2xl border text-left space-y-1",
+                        tempo === t.id ? "border-gold bg-goldSoft/40" : "border-borderSubtle bg-canvas"
+                      )}
+                    >
+                      <p className="text-xs font-bold text-inkPrimary">{t.label}</p>
+                      <p className="text-[11px] text-inkSecondary">{t.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  onClick={() => setStep(1)}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>Back</span>
+                </Button>
+                <Button
+                  pill
+                  data-testid="next-dream-watchlist-btn"
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  onClick={() => setStep(3)}
+                >
+                  <span>Next: Dream Watchlist</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          {/* CANDIDATE STEP 3 of 3: Dream Companies & Launchpad Payoff */}
+          {step === 3 && chosenRole === "candidate" && (
+            <Card className="p-5 sm:p-6 space-y-5">
+              {!launchResult ? (
+                <>
+                  <div>
+                    <h2 className="text-base font-bold text-inkPrimary">Dream Companies Watchlist</h2>
+                    <p className="text-xs text-inkSecondary mt-1">
+                      Watched teams get priority direct-ATS scanning and gold Watchlisted badges in your feed.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1">
+                    {(state?.recommended_companies || []).map((c) => {
+                      const checked = selectedWatchlist.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedWatchlist(
+                              checked ? selectedWatchlist.filter((id) => id !== c.id) : [...selectedWatchlist, c.id]
+                            )
+                          }
+                          className={cn(
+                            "dotrade-press p-3 rounded-2xl border text-left flex items-center justify-between gap-2",
+                            checked ? "border-gold bg-goldSoft/40" : "border-borderSubtle bg-canvas"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-inkPrimary truncate">{c.name}</p>
+                            <p className="text-[11px] font-mono text-inkMuted truncate">
+                              {c.ats_provider || "Direct ATS"} {c.on_time_sla_badge ? "· On-Time SLA" : ""}
+                            </p>
+                          </div>
+                          {checked && <Check className="w-4 h-4 text-gold shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <input
+                      value={customCompanyText}
+                      onChange={(e) => setCustomCompanyText(e.target.value)}
+                      placeholder="Add custom dream company..."
+                      className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      pill
+                      className="whitespace-nowrap shrink-0"
+                      onClick={() => {
+                        if (customCompanyText.trim() && !customCompanies.includes(customCompanyText.trim())) {
+                          setCustomCompanies([...customCompanies, customCompanyText.trim()]);
+                          setCustomCompanyText("");
+                        }
+                      }}
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Add Team</span>
+                    </Button>
+                  </div>
+                  {customCompanies.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {customCompanies.map((cc) => (
+                        <TrustPill key={cc} label={`Watchlist: ${cc}`} />
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-3 pt-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                      onClick={() => setStep(2)}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Back</span>
+                    </Button>
+                    <Button
+                      pill
+                      data-testid="complete-candidate-onboarding"
+                      disabled={candFinishMut.isPending}
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                      onClick={() => {
+                        onBeforeComplete?.();
+                        candFinishMut.mutate();
+                      }}
+                    >
+                      <Rocket className="w-4 h-4 shrink-0" />
+                      <span>{candFinishMut.isPending ? "Re-embedding ONNX Profile..." : "Save & Launch Cockpit"}</span>
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className="py-4 text-center space-y-4" data-testid="onboarding-launchpad">
+                  <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-goldSoft border border-gold/40 text-gold">
+                    <Sparkles className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-inkPrimary">Calibration Complete &amp; Profile Embedded</h2>
+                    <p className="text-xs text-inkSecondary mt-1 font-mono tabular-nums">
+                      {launchResult.matched_jobs_count} live roles indexed · {launchResult.fresh_jobs_count} fresh &lt;2h ·{" "}
+                      {launchResult.readiness_score}% ready
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-2 pt-2">
+                    <Button pill onClick={() => handleLaunchNavigate("/cockpit")}>
+                      Open Cockpit
+                    </Button>
+                    <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/feed")}>
+                      Explore Matched Feed
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          )}
+
+          {/* EMPLOYER STEP 1 of 3: Identity */}
+          {step === 1 && chosenRole === "employer" && (
+            <Card className="p-5 sm:p-6 space-y-4">
+              <h2 className="text-base font-bold text-inkPrimary">Company Verification &amp; Footprint</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">Company Name</label>
+                  <input
+                    required
+                    value={empName}
+                    onChange={(e) => setEmpName(e.target.value)}
+                    placeholder="Acme Cloud Labs"
+                    className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">Verified Domain</label>
+                  <input
+                    required
+                    value={empDomain}
+                    onChange={(e) => setEmpDomain(e.target.value)}
+                    placeholder="acmecloud.io"
+                    className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">Industry</label>
+                  <input
+                    value={empIndustry}
+                    onChange={(e) => setEmpIndustry(e.target.value)}
+                    placeholder="Cloud Infrastructure"
+                    className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">Team Size</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {["1-10", "11-50", "51-250", "250+"].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setEmpSize(sz)}
+                        className={cn(
+                          "dotrade-press px-3 py-1.5 rounded-full text-xs font-mono border",
+                          empSize === sz
+                            ? "bg-inkPrimary text-canvas border-inkPrimary"
+                            : "bg-canvas border-borderSubtle text-inkSecondary"
+                        )}
+                      >
+                        {sz}
+                      </button>
                     ))}
                   </div>
-                )}
-
-                <div className="flex items-center justify-between pt-2">
-                  <Button variant="ghost" size="sm" onClick={() => setStep(2)}>
-                    <ArrowLeft className="w-3.5 h-3.5" /> Back
-                  </Button>
-                  <Button
-                    pill
-                    data-testid="complete-candidate-onboarding"
-                    disabled={candFinishMut.isPending}
-                    onClick={() => {
-                      onBeforeComplete?.();
-                      candFinishMut.mutate();
-                    }}
-                  >
-                    <Rocket className="w-4 h-4" />
-                    {candFinishMut.isPending ? "Re-embedding ONNX Profile..." : "Save & Launch Cockpit"}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <div className="py-4 text-center space-y-4" data-testid="onboarding-launchpad">
-                <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-goldSoft border border-gold/40 text-gold">
-                  <Sparkles className="w-6 h-6" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-inkPrimary">Calibration Complete &amp; Profile Embedded</h2>
-                  <p className="text-xs text-inkSecondary mt-1 font-mono tabular-nums">
-                    {launchResult.matched_jobs_count} live roles indexed · {launchResult.fresh_jobs_count} fresh &lt;2h ·{" "}
-                    {launchResult.readiness_score}% ready
-                  </p>
-                </div>
-                <div className="flex flex-wrap justify-center gap-2 pt-2">
-                  <Button pill onClick={() => handleLaunchNavigate("/cockpit")}>
-                    Open Cockpit
-                  </Button>
-                  <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/feed")}>
-                    Explore Matched Feed
-                  </Button>
                 </div>
               </div>
-            )}
-          </Card>
-        )}
-
-        {/* EMPLOYER STEP 1: Identity */}
-        {step === 1 && chosenRole === "employer" && (
-          <Card className="p-6 space-y-4">
-            <h2 className="text-base font-bold text-inkPrimary">Company Verification &amp; Footprint</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1">Company Name</label>
+                <label className="block text-xs font-medium text-inkSecondary mb-1">Hiring Locations</label>
                 <input
-                  required
-                  value={empName}
-                  onChange={(e) => setEmpName(e.target.value)}
-                  placeholder="Acme Cloud Labs"
-                  className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                  value={empLocations}
+                  onChange={(e) => setEmpLocations(e.target.value)}
+                  placeholder="Remote, New York, London"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1">Verified Domain</label>
-                <input
-                  required
-                  value={empDomain}
-                  onChange={(e) => setEmpDomain(e.target.value)}
-                  placeholder="acmecloud.io"
-                  className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                />
+              <div className="flex items-center justify-end pt-2">
+                <Button
+                  pill
+                  disabled={!empName.trim() || !empDomain.trim()}
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  onClick={() => setStep(2)}
+                >
+                  <span>Next: ATS Source</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </Button>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1">Industry</label>
-                <input
-                  value={empIndustry}
-                  onChange={(e) => setEmpIndustry(e.target.value)}
-                  placeholder="Cloud Infrastructure"
-                  className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-inkSecondary mb-1">Team Size</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {["1-10", "11-50", "51-250", "250+"].map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => setEmpSize(sz)}
-                      className={cn(
-                        "dotrade-press px-3 py-1.5 rounded-full text-xs font-mono border",
-                        empSize === sz
-                          ? "bg-inkPrimary text-canvas border-inkPrimary"
-                          : "bg-canvas border-borderSubtle text-inkSecondary"
-                      )}
-                    >
-                      {sz}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1">Hiring Locations</label>
-              <input
-                value={empLocations}
-                onChange={(e) => setEmpLocations(e.target.value)}
-                placeholder="Remote, New York, London"
-                className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-              />
-            </div>
-            <div className="flex items-center justify-between pt-2">
-              <Button variant="ghost" size="sm" onClick={() => setStep(0)}>
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
-              </Button>
-              <Button pill disabled={!empName.trim() || !empDomain.trim()} onClick={() => setStep(2)}>
-                Next: ATS Source <ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
+            </Card>
+          )}
 
-        {/* EMPLOYER STEP 2: ATS Board or Direct */}
-        {step === 2 && chosenRole === "employer" && (
-          <Card className="p-6 space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-inkPrimary">Connect Public ATS Board (Optional)</h2>
-              <p className="text-xs text-inkSecondary mt-1">
-                Paste your Greenhouse, Lever, or Ashby board URL to validate &amp; preview live open roles, or skip to direct posting.
-              </p>
-            </div>
-            <input
-              type="url"
-              value={empAtsUrl}
-              onChange={(e) => setEmpAtsUrl(e.target.value)}
-              placeholder="https://boards.greenhouse.io/yourcompany"
-              className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-            />
-            <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer">
-              <input
-                type="checkbox"
-                checked={empPreviewAts}
-                onChange={(e) => setEmpPreviewAts(e.target.checked)}
-              />
-              Verify &amp; preview ATS roles on launch (SSRF-protected)
-            </label>
-            <div className="flex items-center justify-between pt-2">
-              <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
-              </Button>
-              <Button pill onClick={() => setStep(3)}>
-                Next: On-Time SLA Pledge <ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </Card>
-        )}
-
-        {/* EMPLOYER STEP 3: On-Time SLA Pledge */}
-        {step === 3 && chosenRole === "employer" && (
-          <Card className="p-6 space-y-5">
-            {!empLaunchResult ? (
-              <>
-                <div>
-                  <h2 className="text-base font-bold text-inkPrimary">Commit to the Verified On-Time SLA</h2>
-                  <p className="text-xs text-inkSecondary mt-1">
-                    Teams committing to a structured candidate response window earn HiredoT's Brushed Gold trust badge.
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {[
-                    { days: 7, title: "Express <= 7 Days", desc: "High-velocity response pledge" },
-                    { days: 14, title: "Verified On-Time <= 14 Days", desc: "Standard gold-badge SLA commitment" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.days}
-                      type="button"
-                      onClick={() => setEmpSlaDays(opt.days)}
-                      className={cn(
-                        "dotrade-press p-4 rounded-2xl border text-left space-y-1",
-                        empSlaDays === opt.days ? "border-gold bg-goldSoft/45" : "border-borderSubtle bg-canvas"
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-inkPrimary">{opt.title}</span>
-                        <ShieldCheck className="w-4 h-4 text-gold" />
-                      </div>
-                      <p className="text-[11px] text-inkSecondary">{opt.desc}</p>
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center justify-between pt-2">
-                  <Button variant="ghost" size="sm" onClick={() => setStep(2)}>
-                    <ArrowLeft className="w-3.5 h-3.5" /> Back
-                  </Button>
-                  <Button
-                    pill
-                    data-testid="complete-employer-onboarding"
-                    disabled={empFinishMut.isPending}
-                    onClick={() => {
-                      onBeforeComplete?.();
-                      empFinishMut.mutate();
-                    }}
-                  >
-                    {empFinishMut.isPending ? "Saving..." : "Activate Employer Cockpit"}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <div className="py-4 text-center space-y-4">
-                <TrustPill label={empLaunchResult.on_time_sla_badge ? "Verified On-Time" : "Employer Active"} />
-                <h2 className="text-lg font-bold text-inkPrimary">Employer Portal Ready</h2>
-                <p className="text-xs text-inkSecondary font-mono">
-                  {empLaunchResult.preview_jobs_count > 0
-                    ? `Previewed ${empLaunchResult.preview_jobs_count} roles via ${empLaunchResult.preview_provider}`
-                    : "Ready for direct verified role publishing."}
+          {/* EMPLOYER STEP 2 of 3: ATS Board or Direct */}
+          {step === 2 && chosenRole === "employer" && (
+            <Card className="p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-inkPrimary">Connect Public ATS Board (Optional)</h2>
+                <p className="text-xs text-inkSecondary mt-1">
+                  Paste your Greenhouse, Lever, or Ashby board URL to validate &amp; preview live open roles, or skip to direct posting.
                 </p>
-                <div className="flex justify-center gap-2">
-                  <Button pill onClick={() => handleLaunchNavigate("/cockpit")}>
-                    Open Employer Cockpit
-                  </Button>
-                  <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/employer")}>
-                    Manage Roles
-                  </Button>
-                </div>
               </div>
-            )}
-          </Card>
-        )}
-      </div>
+              <input
+                type="url"
+                value={empAtsUrl}
+                onChange={(e) => setEmpAtsUrl(e.target.value)}
+                placeholder="https://boards.greenhouse.io/yourcompany"
+                className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+              />
+              <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={empPreviewAts}
+                  onChange={(e) => setEmpPreviewAts(e.target.checked)}
+                />
+                Verify &amp; preview ATS roles on launch (SSRF-protected)
+              </label>
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  onClick={() => setStep(1)}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>Back</span>
+                </Button>
+                <Button
+                  pill
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  onClick={() => setStep(3)}
+                >
+                  <span>Next: On-Time SLA Pledge</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          {/* EMPLOYER STEP 3 of 3: On-Time SLA Pledge */}
+          {step === 3 && chosenRole === "employer" && (
+            <Card className="p-5 sm:p-6 space-y-5">
+              {!empLaunchResult ? (
+                <>
+                  <div>
+                    <h2 className="text-base font-bold text-inkPrimary">Commit to the Verified On-Time SLA</h2>
+                    <p className="text-xs text-inkSecondary mt-1">
+                      Teams committing to a structured candidate response window earn HiredoT&apos;s Brushed Gold trust badge.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[
+                      { days: 7, title: "Express <= 7 Days", desc: "High-velocity response pledge" },
+                      { days: 14, title: "Verified On-Time <= 14 Days", desc: "Standard gold-badge SLA commitment" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        onClick={() => setEmpSlaDays(opt.days)}
+                        className={cn(
+                          "dotrade-press p-4 rounded-2xl border text-left space-y-1",
+                          empSlaDays === opt.days ? "border-gold bg-goldSoft/45" : "border-borderSubtle bg-canvas"
+                        )}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-inkPrimary">{opt.title}</span>
+                          <ShieldCheck className="w-4 h-4 text-gold shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-inkSecondary">{opt.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                      onClick={() => setStep(2)}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Back</span>
+                    </Button>
+                    <Button
+                      pill
+                      data-testid="complete-employer-onboarding"
+                      disabled={empFinishMut.isPending}
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                      onClick={() => {
+                        onBeforeComplete?.();
+                        empFinishMut.mutate();
+                      }}
+                    >
+                      <span>{empFinishMut.isPending ? "Saving..." : "Activate Employer Cockpit"}</span>
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className="py-4 text-center space-y-4">
+                  <TrustPill label={empLaunchResult.on_time_sla_badge ? "Verified On-Time" : "Employer Active"} />
+                  <h2 className="text-lg font-bold text-inkPrimary">Employer Portal Ready</h2>
+                  <p className="text-xs text-inkSecondary font-mono">
+                    {empLaunchResult.preview_jobs_count > 0
+                      ? `Previewed ${empLaunchResult.preview_jobs_count} roles via ${empLaunchResult.preview_provider}`
+                      : "Ready for direct verified role publishing."}
+                  </p>
+                  <div className="flex justify-center gap-2">
+                    <Button pill onClick={() => handleLaunchNavigate("/cockpit")}>
+                      Open Employer Cockpit
+                    </Button>
+                    <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/employer")}>
+                      Manage Roles
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
+      </main>
     </div>
   );
 }

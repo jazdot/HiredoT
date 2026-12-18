@@ -11,7 +11,7 @@ export function PwaUpdateToast() {
   if (!needRefresh) return null;
 
   return (
-    <div className="fixed bottom-20 lg:bottom-4 right-4 z-50">
+    <div className="fixed bottom-20 md:bottom-5 right-4 z-50">
       <Card className="p-3 flex items-center gap-3 border-gold/50 shadow-lg">
         <span className="text-xs font-medium text-inkPrimary">New HiredoT version ready</span>
         <Button size="sm" variant="gold" onClick={() => updateServiceWorker(true)}>

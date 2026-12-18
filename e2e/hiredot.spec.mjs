@@ -23,12 +23,12 @@ async function assertNoBrokenImages(page) {
   expect(broken, `Broken images found: ${JSON.stringify(broken)}`).toEqual([]);
 }
 
-test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
+test.describe("HiredoT Full-Stack End-to-End Verification", () => {
   test.afterAll(() => {
     cleanupE2eDb();
   });
 
-  test("Desktop (1440x900): Pull-Cord Lamp, Candidate Onboarding -> Cockpit, Feed Tracks & JIT, 8-Block Eval, Studio Typst PDF, Ops, Access Sheet & Employer Onboarding", async ({
+  test("Desktop (1440x900): Pull-Cord Lamp, Candidate Onboarding -> Cockpit, Feed Tracks & JIT Sheet, 8-Block Eval, Studio Typst PDF, Ops, Access Sheet & Employer Onboarding", async ({
     page,
   }) => {
     expect(INVITE_CODE, "REGISTRATION_INVITE_CODES missing in .env").toBeTruthy();
@@ -38,39 +38,37 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     const candEmail = `e2e-cand-${ts}@example.com`;
     const candPass = "HiredoT2026!";
 
-    // 1. AuthPage + Interactive Desk Lamp Pull Cord + Join Invite registration
+    // 1. AuthPage + Inline Theme-Aware Logo + Desk Lamp Pull Cord + Invite Registration
     await page.goto("/login");
-    await expect(page.getByAltText("HiredoT — Hired On Time")).toBeVisible();
+    await expect(page.getByTestId("hiredot-logo-stacked")).toBeVisible();
     await assertNoBrokenImages(page);
 
     const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(lightBg).toBe("rgb(244, 241, 234)");
 
-    // Pull Lamp Cord to switch to Onyx Dark (#0E0F12) and pull back to Warm Alabaster
-    await page.getByTestId("lamp-pull-cord").click();
+    await page.getByTestId("desk-lamp-cord").click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await expect(async () => {
       const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
       expect(darkBg).toBe("rgb(14, 15, 18)");
     }).toPass();
-    await page.getByTestId("lamp-pull-cord").click();
+    await page.getByTestId("desk-lamp-cord").click();
     await expect(page.locator("html")).not.toHaveClass(/dark/);
     await expect(async () => {
       const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
       expect(bg).toBe("rgb(244, 241, 234)");
     }).toPass();
 
-    await page.getByRole("button", { name: "Join Invite" }).click();
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     await page.getByPlaceholder("Alex Mercer").fill("Alex Mercer");
     await page.getByPlaceholder("hdt_inv_... or invite code").fill(INVITE_CODE);
     await page.getByPlaceholder("alex@example.com").fill(candEmail);
     await page.getByPlaceholder("••••••••").fill(candPass);
     await page.getByRole("button", { name: "Create Account" }).click();
 
-    // 2. Interactive 60s Candidate Onboarding Flow (PDF upload + Compass + Watchlist -> Launchpad)
+    // 2. Distraction-Free 3-Step Candidate Onboarding Flow (starts directly on Step 1 of 3)
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
-    await page.getByRole("button", { name: /Continue as Candidate/i }).click();
-
+    await expect(page.getByText("Step 1 of 3")).toBeVisible();
     await page.getByTestId("resume-upload-input").setInputFiles({
       name: "alex-mercer-cv.pdf",
       mimeType: "application/pdf",
@@ -88,28 +86,21 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     await expect(page.getByTestId("onboarding-launchpad")).toContainText(/live roles indexed/i);
     await page.getByRole("button", { name: "Open Cockpit" }).click();
 
-    // 3. Executive Cockpit + Zero Brand Duplication
+    // 3. Bento Executive Cockpit + Floating Left Dock
     await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
-    await expect(page.getByText("On-Time Momentum & Readiness")).toBeVisible();
+    await expect(page.getByText("FIRST-MOVER WINDOW")).toBeVisible();
+    await expect(page.getByTestId("desktop-dock")).toBeVisible();
     await assertNoBrokenImages(page);
 
-    const visibleLogos = await page.evaluate(() => {
-      return Array.from(document.querySelectorAll("img")).filter((img) => {
-        const st = getComputedStyle(img);
-        const r = img.getBoundingClientRect();
-        return st.display !== "none" && r.width > 0 && r.height > 0;
-      }).length;
-    });
-    expect(visibleLogos).toBe(1);
-
-    // 4. Feed Context Track Strip + JIT Calibration + Add Job + Live 8-Block Eval
-    await page.getByRole("link", { name: "Feed" }).click();
+    // 4. Feed Track Switcher + Compact JIT Sheet + Add Job + Live 8-Block Eval
+    await page.getByTestId("desktop-dock").getByRole("link", { name: "Feed" }).click();
     await expect(page.getByRole("heading", { name: "Live Job Discovery" })).toBeVisible();
     await expect(page.getByTestId("jit-banner-feed_comp")).toBeVisible();
-
+    await page.getByTestId("jit-setup-btn-feed_comp").click();
+    await expect(page.getByTestId("jit-sheet-feed_comp")).toBeVisible();
     await page.getByPlaceholder("150000").fill("155000");
     await page.getByPlaceholder("30").fill("30");
-    await page.getByRole("button", { name: /Save & Rank/i }).click();
+    await page.getByRole("button", { name: /Save & Apply/i }).click();
     await expect(page.getByTestId("jit-banner-feed_comp")).toBeHidden();
 
     // Capture synthetic E2E role via topbar + Add Job button
@@ -128,7 +119,7 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     await page.getByPlaceholder("Search title, stack, or company...").fill(capturedTitle);
     await expect(page.getByText(capturedTitle).first()).toBeVisible();
 
-    // Evaluate Drawer + JIT eval_rules + live 8-Block Eval + Block H draft answers
+    // Evaluate Drawer + JIT eval_rules pill + live 8-Block Eval + Block H draft answers
     await page.getByRole("button", { name: "Evaluate" }).first().click();
     await expect(page.getByTestId("jit-banner-eval_rules")).toBeVisible();
     await page.getByRole("button", { name: /Run 8-Block Eval/i }).click();
@@ -140,12 +131,12 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
 
     // 5. Pipeline + Studio Typst PDF
     await expect(page.getByRole("button", { name: "saved" }).first()).toBeVisible();
-    await page.getByRole("link", { name: "Pipeline" }).click();
+    await page.getByTestId("desktop-dock").getByRole("link", { name: "Pipeline" }).click();
     await expect(page.getByTestId("jit-banner-pipeline_sync")).toBeVisible();
     await page.getByRole("button", { name: "Table" }).click();
     await expect(page.locator("table")).toBeVisible();
 
-    await page.getByRole("link", { name: "Studio" }).click();
+    await page.getByTestId("desktop-dock").getByRole("link", { name: "Studio" }).click();
     await expect(page.getByTestId("jit-banner-studio_proof")).toBeVisible();
     await page.getByRole("button", { name: "MasterProfile" }).click();
     await page.getByRole("button", { name: "Add Role" }).click();
@@ -188,16 +179,18 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     const mintedText = await page.locator("code").filter({ hasText: "hdt_gst_" }).textContent();
     expect(mintedText).toContain("hdt_gst_");
 
+    await page.getByLabel("Account menu").click();
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByTestId("toggle-temp-key").click();
     await page.getByPlaceholder("hdt_gst_...").fill((mintedText || "").trim());
     await page.getByRole("button", { name: "Sign In with Access Key" }).click();
     await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
+    await page.getByLabel("Account menu").click();
     await page.getByRole("button", { name: "Sign out" }).click();
 
-    // 9. Employer Onboarding & Direct Verified Role
+    // 9. Employer Onboarding & Direct Verified Role (switch cleanly from Step 1)
     const empEmail = `e2e-emp-${ts}@example.com`;
-    await page.getByRole("button", { name: "Join Invite" }).click();
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     await page.getByPlaceholder("Alex Mercer").fill("Taylor Hiring");
     await page.getByPlaceholder("hdt_inv_... or invite code").fill(INVITE_CODE);
     await page.getByPlaceholder("alex@example.com").fill(empEmail);
@@ -205,8 +198,7 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: "Create Account" }).click();
 
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
-    await page.getByTestId("select-role-employer").click();
-    await page.getByRole("button", { name: /Continue as Employer/i }).click();
+    await page.getByTestId("switch-onboarding-role").click();
     await page.getByPlaceholder("Acme Cloud Labs").fill(`E2E NovaGrid ${ts}`);
     await page.getByPlaceholder("acmecloud.io").fill(`e2enovagrid${ts}.io`);
     await page.getByRole("button", { name: /Next: ATS Source/i }).click();
@@ -236,8 +228,8 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     const mobEmail = `e2e-mob-${ts}@example.com`;
 
     await page.goto("/login");
-    await expect(page.getByAltText("HiredoT — Hired On Time")).toBeVisible();
-    await page.getByRole("button", { name: "Join Invite" }).click();
+    await expect(page.getByTestId("hiredot-logo-stacked")).toBeVisible();
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     await page.getByPlaceholder("Alex Mercer").fill("Mobile User");
     await page.getByPlaceholder("hdt_inv_... or invite code").fill(INVITE_CODE);
     await page.getByPlaceholder("alex@example.com").fill(mobEmail);
@@ -247,7 +239,7 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
     await page.getByTestId("skip-onboarding-btn").click();
     await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
-    await expect(page.getByLabel("Mobile navigation")).toBeVisible();
+    await expect(page.getByTestId("mobile-bottom-nav")).toBeVisible();
 
     const tabs = [
       { label: "Cockpit", heading: "Executive Cockpit" },
@@ -258,13 +250,12 @@ test.describe("HiredoT Phase 11 Full-Stack End-to-End Verification", () => {
     ];
 
     for (const tab of tabs) {
-      await page.getByLabel("Mobile navigation").getByRole("link", { name: tab.label }).click();
+      await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: tab.label }).click();
       await expect(page.getByRole("heading", { name: tab.heading })).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       expect(overflow, `Mobile overflow detected at ${tab.label}`).toBe(false);
     }
 
-    // Dark Mode Onyx (#0E0F12) + Runner Logs on Mobile
     await page.getByLabel("Toggle theme").click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await expect(async () => {

@@ -1,10 +1,11 @@
 import React from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { AppShell } from "./components/AppShell";
+import { HiredoTLogo } from "./components/HiredoTLogo";
 import { PwaUpdateToast } from "./components/PwaUpdateToast";
 import { SkeletonList } from "./components/ui";
 import { AuthPage } from "./features/auth/AuthPage";
@@ -26,9 +27,10 @@ const queryClient = new QueryClient({
   },
 });
 
-function CockpitOrOnboarding() {
+function ProtectedWorkspace() {
   const { user } = useAuth();
   const qc = useQueryClient();
+  const location = useLocation();
   const [skipped, setSkipped] = React.useState(
     () => typeof window !== "undefined" && sessionStorage.getItem("hiredot_onboarding_skipped") === "1"
   );
@@ -41,8 +43,28 @@ function CockpitOrOnboarding() {
     staleTime: 30000,
   });
 
-  if (isLoading) return <SkeletonList count={4} />;
-  if (state && (!state.onboarding_completed || launchHold) && !skipped && user?.role !== "guest") {
+  const isExplicitOnboarding = location.pathname === "/onboarding";
+  const isDefaultCockpitRoute = location.pathname === "/" || location.pathname === "/cockpit";
+
+  if (isDefaultCockpitRoute && isLoading) {
+    return (
+      <div className="min-h-screen bg-canvas p-6 flex items-center justify-center">
+        <div className="w-full max-w-3xl">
+          <SkeletonList count={3} />
+        </div>
+      </div>
+    );
+  }
+
+  const autoTrigger =
+    isDefaultCockpitRoute &&
+    Boolean(state) &&
+    (!state!.onboarding_completed || launchHold) &&
+    !skipped &&
+    user?.role !== "guest";
+
+  // Render distraction-free OnboardingFlow completely OUTSIDE AppShell
+  if (isExplicitOnboarding || autoTrigger) {
     return (
       <OnboardingFlow
         onBeforeComplete={() => setLaunchHold(true)}
@@ -61,15 +83,16 @@ function CockpitOrOnboarding() {
       />
     );
   }
-  return <CockpitPage />;
+
+  return <AppShell />;
 }
 
 function AppRoutes() {
-  const { user, loading } = useAuth();
+  const { user, loading, workspaceReadySplash } = useAuth();
   if (loading) {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center">
-        <img src="/brand/svg/hiredot-mark-color.svg" alt="Loading HiredoT" className="w-10 h-10 animate-pulse" />
+        <HiredoTLogo variant="mark" className="w-10 h-10 animate-pulse" />
       </div>
     );
   }
@@ -82,13 +105,27 @@ function AppRoutes() {
     );
   }
 
+  if (workspaceReadySplash) {
+    return (
+      <div
+        data-testid="workspace-ready-splash"
+        className="min-h-screen bg-canvas flex flex-col items-center justify-center gap-3 p-6 transition-opacity duration-200"
+      >
+        <HiredoTLogo variant="stacked" className="h-24 w-auto" />
+        <p className="text-[11px] font-mono uppercase tracking-[0.25em] text-gold font-semibold">
+          WORKSPACE READY
+        </p>
+      </div>
+    );
+  }
+
   return (
     <Routes>
       <Route path="/login" element={<Navigate to="/cockpit" replace />} />
-      <Route element={<AppShell />}>
-        <Route path="/" element={<CockpitOrOnboarding />} />
-        <Route path="/cockpit" element={<CockpitOrOnboarding />} />
-        <Route path="/onboarding" element={<OnboardingFlow />} />
+      <Route element={<ProtectedWorkspace />}>
+        <Route path="/" element={<CockpitPage />} />
+        <Route path="/cockpit" element={<CockpitPage />} />
+        <Route path="/onboarding" element={<Outlet />} />
         <Route path="/feed" element={<FeedPage />} />
         <Route path="/share-capture" element={<ShareCapturePage />} />
         <Route path="/pipeline" element={<PipelinePage />} />

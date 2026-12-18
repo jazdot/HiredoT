@@ -280,3 +280,37 @@ async def test_employer_onboarding_ssrf_and_runner_logs(client: AsyncClient) -> 
     payload = logs.json()
     assert payload["runner_status"] == "active"
     assert isinstance(payload["logs"], list)
+
+
+async def test_ats_watchlist_poll_idle_without_configured_boards(client: AsyncClient) -> None:
+    """Phase 12 Track 3: ATS_WATCHLIST_POLL must not log completed_with_errors when 0 valid ATS boards are watchlisted."""
+    from app.workers.tasks import task_poll_ats_watchlists
+
+    # 1. Empty DB -> returns idle cleanly, zero ingestion_runs created
+    res_empty = await task_poll_ats_watchlists({})
+    assert res_empty["status"] == "idle"
+    assert res_empty["errors"] == []
+
+    # 2. Seed unconfigured watchlisted company (domain only, no ats_provider/ats_board_token)
+    engine = get_engine()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO companies (id, slug, name, domain, watchlist_count, repost_churn_rate, response_sample_count, is_verified_employer, on_time_sla_badge) "
+                "VALUES (gen_random_uuid(), 'unconfigured-demo', 'Unconfigured Demo', 'ontime.dev', 1, 0.0, 0, false, false)"
+            )
+        )
+
+    res_unconfigured = await task_poll_ats_watchlists({})
+    assert res_unconfigured["status"] == "idle"
+    assert res_unconfigured["errors"] == []
+
+    async with engine.begin() as conn:
+        err_cnt = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM ingestion_runs WHERE source_type = 'ats_watchlist_poll' AND status = 'completed_with_errors'"
+                )
+            )
+        ).scalar_one()
+        assert int(err_cnt) == 0

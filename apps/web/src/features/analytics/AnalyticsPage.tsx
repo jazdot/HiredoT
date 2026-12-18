@@ -96,11 +96,12 @@ export function AnalyticsPage() {
       </div>
 
       {/* AI Cost Ledger Table */}
-      <Card className="overflow-x-auto">
+      <Card className="overflow-hidden">
         <div className="p-4 border-b border-borderSubtle">
           <h2 className="text-sm font-bold text-inkPrimary">Recent AI Usage Ledger</h2>
         </div>
-        <table className="w-full text-left text-xs">
+        <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+          <table className="w-full min-w-[640px] text-left text-xs">
           <thead className="bg-subtle/50 text-inkSecondary border-b border-borderSubtle">
             <tr>
               <th className="p-3">Feature</th>
@@ -127,7 +128,8 @@ export function AnalyticsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+          </table>
+        </div>
       </Card>
     </div>
   );

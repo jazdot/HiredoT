@@ -15,7 +15,7 @@ function makeMockOnboardingState(overrides: Partial<OnboardingStateDTO> = {}): O
   return {
     role: "candidate",
     onboarding_completed: false,
-    onboarding_step: 0,
+    onboarding_step: 1,
     completed_jit_modules: [],
     readiness_score: 33,
     readiness_items: [
@@ -70,16 +70,21 @@ beforeEach(() => {
   document.documentElement.classList.remove("dark");
 });
 
-describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
-  it("renders AuthPage with stacked brand logo and switches theme via button & pull-cord", async () => {
+describe("HiredoT Web App (Phase 12)", () => {
+  it("renders theme-aware inline HiredoTLogo on AuthPage and switches Light/Dark ink colors", async () => {
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByAltText("HiredoT — Hired On Time")).toBeInTheDocument();
+      expect(screen.getByTestId("hiredot-logo-stacked")).toBeInTheDocument();
     });
-    const toggle = screen.getByLabelText("Toggle theme");
-    fireEvent.click(toggle);
+    const logoSvg = screen.getByTestId("hiredot-logo-stacked");
+    expect(logoSvg.querySelector("rect")?.getAttribute("fill")).toBe("#18181B");
+
+    fireEvent.click(screen.getByLabelText("Toggle theme"));
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    fireEvent.click(screen.getByTestId("lamp-pull-cord"));
+    expect(screen.getByTestId("hiredot-logo-stacked").querySelector("rect")?.getAttribute("fill")).toBe("#F4F1EA");
+    expect(screen.getByTestId("hiredot-logo-stacked").querySelector("text")?.getAttribute("fill")).toBe("#F4F1EA");
+
+    fireEvent.click(screen.getByTestId("desk-lamp-cord"));
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
@@ -228,7 +233,7 @@ describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
     expect(screen.getByRole("button", { name: "Sign In with Access Key" })).toBeInTheDocument();
   });
 
-  it("renders OnboardingFlow steps cleanly and persists Skip state", async () => {
+  it("starts OnboardingFlow directly on Step 1 of 3 without redundant role step and persists Skip", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -250,15 +255,13 @@ describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("onboarding-flow")).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole("button", { name: /Continue as Candidate/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId("resume-upload-input")).toBeInTheDocument();
-    });
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+    expect(screen.getByTestId("resume-upload-input")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("skip-onboarding-btn"));
     expect(sessionStorage.getItem("hiredot_onboarding_skipped")).toBe("1");
   });
 
-  it("renders JitSetupBanner when incomplete and hides when completed", async () => {
+  it("renders compact JitSetupBanner pill, opens modal sheet on Set Up, and hides when completed", async () => {
     let completed: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -279,6 +282,9 @@ describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("jit-banner-feed_comp")).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("jit-sheet-feed_comp")).toBeNull();
+    fireEvent.click(screen.getByTestId("jit-setup-btn-feed_comp"));
+    expect(screen.getByTestId("jit-sheet-feed_comp")).toBeInTheDocument();
     unmount();
 
     completed = ["feed_comp"];
@@ -293,7 +299,7 @@ describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
     });
   });
 
-  it("renders CockpitPage Executive Cockpit cards and Readiness scorecard", async () => {
+  it("renders Bento CockpitPage tiles and Momentum Scorecard", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: RequestInfo | URL) => {
@@ -344,6 +350,8 @@ describe("HiredoT Web App (Gate 6 + Phase 11)", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Executive Cockpit" })).toBeInTheDocument();
     });
+    expect(screen.getByText("FIRST-MOVER WINDOW")).toBeInTheDocument();
+    expect(screen.getByText("Weekly Hiring Cadence")).toBeInTheDocument();
     expect(screen.getByText(/On-Time Momentum & Readiness/i)).toBeInTheDocument();
     expect(screen.getByLabelText("33% complete")).toBeInTheDocument();
   });

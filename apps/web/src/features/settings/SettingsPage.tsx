@@ -1,12 +1,14 @@
 import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, KeyRound, Mail, RotateCcw, ShieldCheck, Upload } from "lucide-react";
+import { Copy, Download, KeyRound, LogOut, Mail, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { Button, Card } from "../../components/ui";
 
 export function SettingsPage() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const qc = useQueryClient();
 
   // BYOK LLM
@@ -310,84 +312,122 @@ export function SettingsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* BYOK LLM */}
-        <Card className="p-4 space-y-3">
+        <Card className="p-4 sm:p-5 space-y-3" data-testid="byok-settings-card">
           <h2 className="text-sm font-bold text-inkPrimary">BYOK AI Provider</h2>
           <form
-            className="space-y-2.5"
+            className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
               saveAiMut.mutate();
             }}
           >
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={provider}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setProvider(next);
-                  if (next === "openai_compatible") {
-                    setModelFast("hiredot-fast");
-                    setModelDeep("hiredot-deep");
-                    setEmbeddingModel("gte-modernbert-base");
-                    if (!baseUrl) setBaseUrl("http://10.120.11.164:8000/v1");
-                  } else if (next === "gemini") {
-                    setModelFast("gemini-2.5-flash");
-                    setModelDeep("gemini-2.5-pro");
-                  }
-                }}
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
-              >
-                <option value="openai_compatible">OpenAI-Compatible (Self-Hosted LLM)</option>
-                <option value="gemini">Google Gemini</option>
-                <option value="openai">OpenAI</option>
-                <option value="anthropic">Anthropic</option>
-                <option value="ollama">Local Ollama</option>
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label htmlFor="byok-provider" className="block text-xs font-medium text-inkSecondary mb-1">
+                  Provider
+                </label>
+                <select
+                  id="byok-provider"
+                  value={provider}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setProvider(next);
+                    if (next === "openai_compatible") {
+                      setModelFast("hiredot-fast");
+                      setModelDeep("hiredot-deep");
+                      setEmbeddingModel("gte-modernbert-base");
+                      if (!baseUrl) setBaseUrl("http://10.120.11.164:8000/v1");
+                    } else if (next === "gemini") {
+                      setModelFast("gemini-2.5-flash");
+                      setModelDeep("gemini-2.5-pro");
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
+                >
+                  <option value="openai_compatible">OpenAI-Compatible (Self-Hosted LLM)</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="ollama">Local Ollama</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="byok-budget" className="block text-xs font-medium text-inkSecondary mb-1">
+                  Monthly Budget (USD)
+                </label>
+                <input
+                  id="byok-budget"
+                  type="number"
+                  step="0.5"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                  placeholder="25.00"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono tabular-nums text-inkPrimary"
+                />
+              </div>
+              <div>
+                <label htmlFor="byok-fast" className="block text-xs font-medium text-inkSecondary mb-1">
+                  Fast Model
+                </label>
+                <input
+                  id="byok-fast"
+                  value={modelFast}
+                  onChange={(e) => setModelFast(e.target.value)}
+                  placeholder="hiredot-fast"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
+                />
+              </div>
+              <div>
+                <label htmlFor="byok-deep" className="block text-xs font-medium text-inkSecondary mb-1">
+                  Deep Model
+                </label>
+                <input
+                  id="byok-deep"
+                  value={modelDeep}
+                  onChange={(e) => setModelDeep(e.target.value)}
+                  placeholder="hiredot-deep"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
+                />
+              </div>
+              <div>
+                <label htmlFor="byok-base-url" className="block text-xs font-medium text-inkSecondary mb-1">
+                  API Base URL
+                </label>
+                <input
+                  id="byok-base-url"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="http://10.120.11.164:8000/v1"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
+                />
+              </div>
+              <div>
+                <label htmlFor="byok-embed" className="block text-xs font-medium text-inkSecondary mb-1">
+                  Embedding Model
+                </label>
+                <input
+                  id="byok-embed"
+                  value={embeddingModel}
+                  onChange={(e) => setEmbeddingModel(e.target.value)}
+                  placeholder="gte-modernbert-base"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="byok-api-key" className="block text-xs font-medium text-inkSecondary mb-1">
+                API Key (Fernet Encrypted)
+              </label>
               <input
-                type="number"
-                step="0.5"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                placeholder="Monthly Budget $"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono tabular-nums"
+                id="byok-api-key"
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder="Leave blank to use server default"
+                className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
               />
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={modelFast}
-                onChange={(e) => setModelFast(e.target.value)}
-                placeholder="Fast model"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-              />
-              <input
-                value={modelDeep}
-                onChange={(e) => setModelDeep(e.target.value)}
-                placeholder="Deep model"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="Custom Base URL (e.g. http://10.120.11.164:8000/v1)"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-              />
-              <input
-                value={embeddingModel}
-                onChange={(e) => setEmbeddingModel(e.target.value)}
-                placeholder="Embedding model (e.g. gte-modernbert-base)"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-              />
-            </div>
-            <input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Fernet-encrypted API key (leave blank to use server default)"
-              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-            />
-            <Button type="submit" size="sm">Save Active Provider</Button>
+            <Button type="submit" size="sm" pill>Save Active Provider</Button>
           </form>
           {aiConfigs.map((c) => (
             <div key={c.id} className="text-xs p-2 rounded bg-canvas border border-borderSubtle flex justify-between">
@@ -400,12 +440,12 @@ export function SettingsPage() {
         </Card>
 
         {/* Scoped API Keys */}
-        <Card className="p-4 space-y-3">
+        <Card className="p-4 sm:p-5 space-y-3">
           <h2 className="text-sm font-bold text-inkPrimary flex items-center gap-1.5">
             <KeyRound className="w-4 h-4" /> Extension &amp; MCP API Keys
           </h2>
           <form
-            className="flex gap-2"
+            className="flex flex-col sm:flex-row gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               createKeyMut.mutate();
@@ -413,12 +453,13 @@ export function SettingsPage() {
           >
             <input
               required
+              aria-label="API Key Name"
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
               placeholder="Chrome Extension / Claude MCP"
-              className="flex-1 px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+              className="flex-1 min-w-0 px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
             />
-            <Button type="submit" size="sm">Create Key</Button>
+            <Button type="submit" size="sm" pill className="whitespace-nowrap shrink-0">Create Key</Button>
           </form>
           {createKeyMut.isError && (
             <p className="text-xs text-statusDanger">{(createKeyMut.error as Error).message}</p>
@@ -430,7 +471,7 @@ export function SettingsPage() {
           )}
           <div className="space-y-1.5">
             {apiKeys.map((k) => (
-              <div key={k.id} className="p-2 rounded bg-canvas border border-borderSubtle flex items-center justify-between text-xs">
+              <div key={k.id} className="p-2.5 rounded-xl bg-canvas border border-borderSubtle flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <span className="font-semibold text-inkPrimary">{k.name}</span>{" "}
                   <span className="font-mono text-inkSecondary">{k.key_prefix}…</span>
@@ -521,20 +562,28 @@ export function SettingsPage() {
               saveImapMut.mutate();
             }}
           >
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={imapHost}
-                onChange={(e) => setImapHost(e.target.value)}
-                placeholder="imap.gmail.com"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-              />
-              <input
-                required
-                value={imapUser}
-                onChange={(e) => setImapUser(e.target.value)}
-                placeholder="you@gmail.com"
-                className="px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="imap-host" className="block text-xs font-medium text-inkSecondary mb-1">IMAP Host</label>
+                <input
+                  id="imap-host"
+                  value={imapHost}
+                  onChange={(e) => setImapHost(e.target.value)}
+                  placeholder="imap.gmail.com"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono"
+                />
+              </div>
+              <div>
+                <label htmlFor="imap-user" className="block text-xs font-medium text-inkSecondary mb-1">IMAP Username</label>
+                <input
+                  id="imap-user"
+                  required
+                  value={imapUser}
+                  onChange={(e) => setImapUser(e.target.value)}
+                  placeholder="you@gmail.com"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl"
+                />
+              </div>
             </div>
             <input
               type="password"
@@ -578,6 +627,21 @@ export function SettingsPage() {
             </label>
           </div>
           {importMsg && <p className="text-xs text-statusLive font-mono">{importMsg}</p>}
+          <div className="pt-3 border-t border-borderSubtle flex items-center justify-between">
+            <span className="text-xs text-inkMuted">Session controls</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              pill
+              onClick={async () => {
+                await logout();
+                navigate("/login");
+              }}
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign out
+            </Button>
+          </div>
         </Card>
       </div>
     </div>

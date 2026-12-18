@@ -212,9 +212,22 @@ async def task_poll_ats_watchlists(ctx: dict) -> dict:
             await db.execute(
                 select(Company).where(
                     Company.watchlist_count > 0,
+                    Company.ats_provider.is_not(None),
+                    Company.ats_provider != "",
+                    Company.ats_board_token.is_not(None),
+                    Company.ats_board_token != "",
                 )
             )
         ).scalars().all()
+        if not companies:
+            return {
+                "status": "idle",
+                "message": "No watchlisted ATS boards configured",
+                "found": 0,
+                "new": 0,
+                "deduped": 0,
+                "errors": [],
+            }
         run = IngestionRun(
             source_type="ats_watchlist_poll",
             query_params_json={"companies": [c.slug for c in companies]},
@@ -240,7 +253,7 @@ async def task_poll_ats_watchlists(ctx: dict) -> dict:
                     board_token=comp.ats_board_token,
                 )
                 if scan_res.get("error"):
-                    errors.append(f"{comp.slug}: {scan_res['error']}")
+                    errors.append(f"{comp.slug} ({comp.ats_provider}/{comp.ats_board_token}): {scan_res['error']}")
                     continue
                 for j in scan_res.get("jobs", []):
                     total_found += 1

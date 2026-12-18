@@ -6,6 +6,7 @@ import type { UserDTO } from "../api/types";
 interface AuthCtx {
   user: UserDTO | null;
   loading: boolean;
+  workspaceReadySplash: boolean;
   registrationMode: "invite_only" | "open";
   login: (email: string, password: string) => Promise<void>;
   codeLogin: (code: string) => Promise<void>;
@@ -23,6 +24,7 @@ interface AuthCtx {
 const AuthContext = createContext<AuthCtx>({
   user: null,
   loading: true,
+  workspaceReadySplash: false,
   registrationMode: "open",
   login: async () => {},
   codeLogin: async () => {},
@@ -39,11 +41,24 @@ function clearSessionClientState() {
   }
 }
 
+function shouldShowSplash(): boolean {
+  if (typeof window === "undefined") return false;
+  if (import.meta.env.MODE === "test") return false;
+  return !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [user, setUser] = useState<UserDTO | null>(null);
   const [loading, setLoading] = useState(true);
+  const [workspaceReadySplash, setWorkspaceReadySplash] = useState(false);
   const [registrationMode, setRegistrationMode] = useState<"invite_only" | "open">("open");
+
+  const triggerReadySplash = () => {
+    if (!shouldShowSplash()) return;
+    setWorkspaceReadySplash(true);
+    setTimeout(() => setWorkspaceReadySplash(false), 450);
+  };
 
   const refreshUser = async () => {
     try {
@@ -67,6 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     qc.clear();
     clearSessionClientState();
     const res = await api.login({ email, password });
+    triggerReadySplash();
     setUser(res.user);
   };
 
@@ -74,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     qc.clear();
     clearSessionClientState();
     const res = await api.codeLogin({ code });
+    triggerReadySplash();
     setUser(res.user);
   };
 
@@ -93,6 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       role,
       ...(inviteCode?.trim() ? { invite_code: inviteCode.trim() } : {}),
     });
+    triggerReadySplash();
     setUser(res.user);
   };
 
@@ -102,12 +120,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       qc.clear();
       clearSessionClientState();
+      setWorkspaceReadySplash(false);
       setUser(null);
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, registrationMode, login, codeLogin, register, logout, refreshUser }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        workspaceReadySplash,
+        registrationMode,
+        login,
+        codeLogin,
+        register,
+        logout,
+        refreshUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

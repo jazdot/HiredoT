@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { JitSetupBanner } from "../../components/JitSetupBanner";
-import { BookmarkPlus, ExternalLink, Filter, RefreshCw, Search, Sparkles, Trash2, Zap } from "lucide-react";
+import { BookmarkPlus, ExternalLink, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { CanonicalJobDTO } from "../../api/types";
 import {
@@ -18,7 +18,7 @@ import { EvaluationDrawer } from "../evaluation/EvaluationDrawer";
 
 export function FeedPage() {
   const qc = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const trackParam = searchParams.get("track") || "";
   const jobParam = searchParams.get("job") || "";
 
@@ -130,29 +130,13 @@ export function FeedPage() {
             value={workMode}
             onChange={(e) => setWorkMode(e.target.value)}
             aria-label="Work mode filter"
-            className="px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md text-inkPrimary"
+            className="px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
           >
             <option value="">All Work Modes</option>
             <option value="remote">Remote</option>
             <option value="hybrid">Hybrid</option>
             <option value="onsite">Onsite</option>
           </select>
-
-          <Button
-            type="button"
-            variant={fresh2h ? "gold" : "secondary"}
-            onClick={() => setFresh2h((v) => !v)}
-          >
-            <Zap className="w-3.5 h-3.5" /> Fresh &lt;2h
-          </Button>
-
-          <Button
-            type="button"
-            variant={atsDirectOnly ? "gold" : "secondary"}
-            onClick={() => setAtsDirectOnly((v) => !v)}
-          >
-            <Filter className="w-3.5 h-3.5" /> Direct ATS
-          </Button>
         </div>
 
         {/* Saved Search Quick Bar */}
@@ -209,11 +193,23 @@ export function FeedPage() {
         <ErrorState message={(error as Error).message} onRetry={() => refetch()} />
       ) : !data || data.items.length === 0 ? (
         <EmptyState
-          title="No matching live roles"
-          description="Try clearing filters or click + Add Job URL in the top bar to capture a posting."
+          title={
+            strongFitOnly
+              ? "No roles evaluated at 4.0+ yet"
+              : watchlistOnly
+              ? "No watchlisted openings found"
+              : "No matching live roles"
+          }
+          description={
+            strongFitOnly
+              ? "Evaluate your top Stage-1 matches in All Live to surface 4.0+ Strong Fits here."
+              : watchlistOnly
+              ? "Watch companies in CRM or switch to All Live to browse verified boards."
+              : "Try clearing filters or click + Add Job in the top bar to capture a posting."
+          }
           action={
             <Button
-              variant="secondary"
+              pill
               size="sm"
               onClick={() => {
                 setQ("");
@@ -222,16 +218,19 @@ export function FeedPage() {
                 setAtsDirectOnly(false);
                 setWatchlistOnly(false);
                 setStrongFitOnly(false);
+                const next = new URLSearchParams(searchParams);
+                next.delete("track");
+                setSearchParams(next);
               }}
             >
-              Reset Filters
+              View All Live Roles
             </Button>
           }
         />
       ) : (
         <div className="space-y-3">
           {data.items.map((job) => (
-            <Card key={job.id} className="p-4 hover:border-borderStrong transition-colors">
+            <Card key={job.id} data-testid="job-card" className="p-4 hover:border-borderStrong transition-colors">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">

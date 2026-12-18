@@ -3,6 +3,7 @@ import gsap from "gsap";
 import { KeyRound, Moon, ShieldCheck, Sun } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
+import { HiredoTLogo } from "../../components/HiredoTLogo";
 import { Button, cn } from "../../components/ui";
 
 function prefersReducedMotion(): boolean {
@@ -112,24 +113,26 @@ export function AuthPage() {
   const coneFill = mode === "code" ? "#34A877" : "#D4A853";
 
   return (
-    <div className="min-h-screen bg-canvas flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
-      {/* Top-right 40px circular glass theme button */}
-      <button
-        type="button"
-        onClick={toggleTheme}
-        aria-label="Toggle theme"
-        className="dotrade-press fixed top-4 right-4 z-30 w-10 h-10 rounded-full border border-borderSubtle bg-surface/85 backdrop-blur-md text-inkSecondary hover:text-inkPrimary flex items-center justify-center shadow-sm"
-      >
-        {theme === "dark" ? <Sun className="w-4 h-4 text-gold" /> : <Moon className="w-4 h-4" />}
-      </button>
+    <div className="min-h-screen bg-canvas flex flex-col justify-center p-4 sm:p-6 transition-colors duration-200">
+      {/* Dedicated Top Utility Strip (never floats over card or logo) */}
+      <div className="w-full max-w-5xl mx-auto flex items-center justify-end pb-3 md:pb-2">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label="Toggle theme"
+          className="dotrade-press w-10 h-10 rounded-full border border-borderSubtle bg-surface text-inkSecondary hover:text-inkPrimary flex items-center justify-center shadow-sm"
+        >
+          {theme === "dark" ? <Sun className="w-4 h-4 text-gold" /> : <Moon className="w-4 h-4" />}
+        </button>
+      </div>
 
-      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-        {/* Desktop Interactive Desk Lamp Stage */}
-        <div className="hidden lg:flex flex-col items-center justify-center p-6 select-none">
+      <div className="w-full max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-10 items-center my-auto">
+        {/* Desktop & Tablet (>= 768px) Interactive Desk Lamp Stage */}
+        <div className="hidden md:flex flex-col items-center justify-center p-4 select-none">
           <div className="relative w-full max-w-md flex flex-col items-center">
             <svg
               viewBox="0 0 360 360"
-              className="w-80 h-80 overflow-visible"
+              className="w-72 h-72 lg:w-80 lg:h-80 overflow-visible"
               aria-hidden="false"
             >
               <defs>
@@ -143,14 +146,12 @@ export function AuthPage() {
                 </linearGradient>
               </defs>
 
-              {/* Soft ambient light cone */}
               <polygon
                 points="178,125 270,125 340,320 96,320"
                 fill="url(#lamp-cone)"
-                style={{ transition: "opacity 280ms ease" }}
+                style={{ transition: "opacity 220ms ease" }}
               />
 
-              {/* Desk plane */}
               <rect
                 x="48"
                 y="316"
@@ -161,7 +162,6 @@ export function AuthPage() {
                 className="text-borderStrong"
               />
 
-              {/* Lamp base */}
               <rect
                 x="92"
                 y="304"
@@ -173,7 +173,6 @@ export function AuthPage() {
               />
               <rect x="116" y="298" width="48" height="6" rx="3" fill="url(#brass-grad)" />
 
-              {/* Articulated arm */}
               <path
                 d="M140 298 L108 192 L166 96"
                 fill="none"
@@ -185,7 +184,6 @@ export function AuthPage() {
               />
               <circle cx="108" cy="192" r="7" fill="url(#brass-grad)" />
 
-              {/* Shade + Bulb */}
               <path
                 d="M162 88 C182 70, 232 72, 260 120 L176 125 Z"
                 fill="currentColor"
@@ -199,10 +197,9 @@ export function AuthPage() {
                 fill={isLight ? coneFill : "#3D404B"}
               />
 
-              {/* Interactive Pull Cord + Brass Bead */}
               <g
                 ref={cordGroupRef}
-                data-testid="lamp-pull-cord"
+                data-testid="desk-lamp-cord"
                 role="button"
                 tabIndex={0}
                 aria-label="Pull lamp cord to toggle theme"
@@ -224,18 +221,20 @@ export function AuthPage() {
                 }}
                 className="cursor-grab active:cursor-grabbing focus:outline-none"
               >
-                <rect x="190" y="122" width="22" height="96" fill="transparent" />
-                <line
-                  x1="201"
-                  y1="122"
-                  x2="201"
-                  y2="196"
-                  stroke="#B8892D"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                />
-                <circle cx="201" cy="204" r="9" fill="url(#brass-grad)" />
-                <circle cx="201" cy="204" r="3" fill="#F4F1EA" opacity="0.8" />
+                <g data-testid="lamp-pull-cord">
+                  <rect x="190" y="122" width="24" height="98" fill="transparent" />
+                  <line
+                    x1="201"
+                    y1="122"
+                    x2="201"
+                    y2="196"
+                    stroke="#B8892D"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="201" cy="204" r="9" fill="url(#brass-grad)" />
+                  <circle cx="201" cy="204" r="3" fill="#F4F1EA" opacity="0.8" />
+                </g>
               </g>
             </svg>
 
@@ -248,21 +247,21 @@ export function AuthPage() {
         {/* Unified Rounded-24px Auth Card */}
         <div
           ref={cardRef}
-          className="w-full max-w-md mx-auto rounded-[24px] bg-surface border border-borderSubtle shadow-[var(--card-shadow)] p-6 sm:p-8 space-y-6"
+          className="w-full max-w-md mx-auto rounded-[24px] bg-surface border border-borderSubtle shadow-[var(--card-shadow)] p-6 sm:p-8 space-y-5"
         >
-          <div data-auth-stagger className="flex flex-col items-center text-center space-y-3">
-            <img
-              src="/brand/svg/hiredot-lockup-stacked.svg"
-              alt="HiredoT — Hired On Time"
-              className="h-20 w-auto object-contain"
-            />
+          <div data-auth-stagger className="flex flex-col items-center text-center space-y-2.5">
+            <HiredoTLogo variant="stacked" className="h-20 w-auto" />
             <p className="text-xs text-inkSecondary max-w-xs">
               Editorial-precision career intelligence, fact-locked resumes, and direct application CRM.
             </p>
           </div>
 
-          {/* 3-Tab Segmented Track */}
-          <div data-auth-stagger className="grid grid-cols-3 gap-1 p-1 bg-subtle rounded-full border border-borderSubtle">
+          {/* Single-Line Segmented 3-Tab Switcher */}
+          <div
+            data-auth-stagger
+            data-testid="login-tabs"
+            className="grid grid-cols-3 gap-1 p-1 bg-subtle rounded-full border border-borderSubtle"
+          >
             <button
               type="button"
               onClick={() => {
@@ -270,7 +269,7 @@ export function AuthPage() {
                 setError(null);
               }}
               className={cn(
-                "dotrade-press py-1.5 px-2 text-xs font-medium rounded-full transition-colors",
+                "dotrade-press whitespace-nowrap py-2 px-2 text-xs sm:text-sm font-medium rounded-full transition-colors inline-flex items-center justify-center",
                 mode === "login" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary hover:text-inkPrimary"
               )}
             >
@@ -284,12 +283,12 @@ export function AuthPage() {
                 setError(null);
               }}
               className={cn(
-                "dotrade-press py-1.5 px-2 text-xs font-medium rounded-full transition-colors inline-flex items-center justify-center gap-1",
+                "dotrade-press whitespace-nowrap py-2 px-2 text-xs sm:text-sm font-medium rounded-full transition-colors inline-flex items-center justify-center gap-1",
                 mode === "code" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary hover:text-inkPrimary"
               )}
             >
-              <KeyRound className="w-3 h-3" />
-              Access Key
+              <KeyRound className="w-3 h-3 shrink-0" />
+              <span>Access Key</span>
             </button>
             <button
               type="button"
@@ -298,11 +297,11 @@ export function AuthPage() {
                 setError(null);
               }}
               className={cn(
-                "dotrade-press py-1.5 px-2 text-xs font-medium rounded-full transition-colors",
+                "dotrade-press whitespace-nowrap py-2 px-2 text-xs sm:text-sm font-medium rounded-full transition-colors inline-flex items-center justify-center",
                 mode === "register" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary hover:text-inkPrimary"
               )}
             >
-              Join Invite
+              Invite
             </button>
           </div>
 
@@ -418,7 +417,6 @@ export function AuthPage() {
             </Button>
           </form>
 
-          {/* Bottom Status Strip */}
           <div
             data-auth-stagger
             className="pt-3 border-t border-borderSubtle flex items-center justify-between text-[11px] font-mono text-inkMuted"
