@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     registration_invite_codes: str = ""
     lab_llm_allowed_emails: str = ""
     cors_origins: str = ""
-    trusted_proxy_cidrs: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    trusted_proxy_cidrs: str = "127.0.0.1/32,::1/128,172.16.0.0/12,10.120.11.111/32"
 
     default_llm_provider: str = "openai_compatible"
     default_llm_base_url: str = "http://10.120.11.164:8000/v1"

@@ -1,4 +1,5 @@
 """Dual-Auth endpoints (Web HttpOnly Cookies + Mobile Bearer JWT + Scoped API Keys)."""
+import logging
 from datetime import UTC, datetime, timedelta
 import secrets
 from uuid import UUID
@@ -43,6 +44,7 @@ from app.schemas.auth import (
     UserUpdateRequest,
 )
 
+logger = logging.getLogger("uvicorn.error")
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
@@ -421,6 +423,9 @@ async def get_session(
 ) -> dict:
     from app.core.security import ACCESS_COOKIE_NAME, decode_access_token
     reg_mode = _registration_mode()
+    peer_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request)
+    logger.info("auth.session client_ip=%s peer_ip=%s cf_hdr=%s", client_ip, peer_ip, request.headers.get("CF-Connecting-IP", "-"))
     token = None
     auth_header = request.headers.get("Authorization", "")
     if auth_header.lower().startswith("bearer "):

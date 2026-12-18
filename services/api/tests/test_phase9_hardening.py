@@ -447,9 +447,10 @@ async def test_phase10_invite_gate_lab_llm_allowlist_and_cf_client_ip(
         }
         return Request(scope)
 
-    # Loopback / Docker peer honors CF-Connecting-IP
+    # Loopback / Docker / cloudflared (10.120.11.111) peers honor CF-Connecting-IP
     assert extract_client_ip(make_req("127.0.0.1", {"CF-Connecting-IP": "198.51.100.42"})) == "198.51.100.42"
     assert extract_client_ip(make_req("172.18.0.4", {"CF-Connecting-IP": "2001:db8::1"})) == "2001:db8::1"
+    assert extract_client_ip(make_req("10.120.11.111", {"CF-Connecting-IP": "203.0.113.42"})) == "203.0.113.42"
     # Direct untrusted public peer ignores spoofed CF-Connecting-IP / X-Forwarded-For
     assert (
         extract_client_ip(
