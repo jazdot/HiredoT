@@ -29,12 +29,12 @@ async def clean_state():
                 "applications, tailored_resumes, job_evaluations, star_stories, "
                 "candidate_profiles, ingestion_runs, job_sources, canonical_jobs, "
                 "company_watchlists, companies, user_email_configs, user_ai_configs, "
-                "api_keys, refresh_tokens, users RESTART IDENTITY CASCADE"
+                "api_keys, access_codes, refresh_tokens, users RESTART IDENTITY CASCADE"
             )
         )
     try:
         r = get_redis()
-        keys = await r.keys("rl:*")
+        keys = await r.keys("rl*")
         if keys:
             await r.delete(*keys)
     except Exception:

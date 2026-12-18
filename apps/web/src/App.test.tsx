@@ -152,4 +152,14 @@ describe("HiredoT Web App (Gate 6)", () => {
     expect(screen.getByText(/Sub-scores withheld/i)).toBeInTheDocument();
     expect(screen.getByText(/<= 2.0 \(Skip\)/i)).toBeInTheDocument();
   });
+
+  it("toggles Temporary Access Key mode on AuthPage", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId("toggle-temp-key")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("toggle-temp-key"));
+    expect(screen.getByPlaceholderText("hdt_gst_...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign In with Access Key" })).toBeInTheDocument();
+  });
 });

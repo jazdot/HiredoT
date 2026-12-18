@@ -1,5 +1,7 @@
 /** Typed API client using HttpOnly cookie auth with automatic refresh rotation. */
 import type {
+  AccessCodeCreateResponseDTO,
+  AccessCodeDTO,
   AiConfigDTO,
   AiUsageResponseDTO,
   AnalyticsOverviewDTO,
@@ -89,6 +91,8 @@ export const api = {
   me: () => rawRequest<UserDTO>("/api/v1/auth/me"),
   login: (body: { email: string; password: string }) =>
     rawRequest<AuthTokenResponseDTO>("/api/v1/auth/login", { method: "POST", body: JSON.stringify(body) }),
+  codeLogin: (body: { code: string }) =>
+    rawRequest<AuthTokenResponseDTO>("/api/v1/auth/code-login", { method: "POST", body: JSON.stringify(body) }),
   register: (body: {
     email: string;
     password: string;
@@ -109,6 +113,22 @@ export const api = {
     }),
   deleteApiKey: (id: string) =>
     rawRequest<void>(`/api/v1/auth/api-keys/${id}`, { method: "DELETE" }),
+
+  // Admin Access Codes
+  listAccessCodes: () => rawRequest<AccessCodeDTO[]>("/api/v1/admin/access-codes"),
+  createAccessCode: (body: {
+    label: string;
+    mode: "invite_register" | "temp_guest_login";
+    allow_lab_llm: boolean;
+    max_uses: number;
+    ttl_hours: number;
+  }) =>
+    rawRequest<AccessCodeCreateResponseDTO>("/api/v1/admin/access-codes", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeAccessCode: (id: string) =>
+    rawRequest<AccessCodeDTO>(`/api/v1/admin/access-codes/${id}/revoke`, { method: "POST" }),
 
   // Jobs & Feed
   listJobs: (params: Record<string, string | boolean | number | undefined>) => {

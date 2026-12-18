@@ -195,7 +195,19 @@ async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0)
                 pass
 
 
-def is_email_allowed_for_lab_llm(email: str | None) -> bool:
+def is_email_allowed_for_lab_llm(
+    email: str | None,
+    *,
+    allow_lab_llm: bool | None = None,
+    role: str | None = None,
+    preferences_json: dict | None = None,
+) -> bool:
+    if role == "guest":
+        return bool(allow_lab_llm)
+    if allow_lab_llm is True:
+        return True
+    if (preferences_json or {}).get("llm_policy") == "byok_only":
+        return False
     allowlist = get_settings().parsed_lab_llm_emails()
     if not allowlist:
         return True
@@ -204,10 +216,20 @@ def is_email_allowed_for_lab_llm(email: str | None) -> bool:
 
 async def resolve_user_llm_config(db: AsyncSession, user_id: UUID) -> ResolvedLlmConfig:
     settings = get_settings()
-    user_email = (
-        await db.execute(select(User.email).where(User.id == user_id))
-    ).scalar_one_or_none()
-    lab_allowed = is_email_allowed_for_lab_llm(user_email)
+    user_row = (
+        await db.execute(
+            select(User.email, User.allow_lab_llm, User.role, User.preferences_json).where(User.id == user_id)
+        )
+    ).first()
+    if user_row:
+        lab_allowed = is_email_allowed_for_lab_llm(
+            user_row.email,
+            allow_lab_llm=user_row.allow_lab_llm,
+            role=user_row.role,
+            preferences_json=user_row.preferences_json,
+        )
+    else:
+        lab_allowed = is_email_allowed_for_lab_llm(None)
 
     cfg = (
         await db.execute(

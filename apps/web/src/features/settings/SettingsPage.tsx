@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, KeyRound, Mail, RotateCcw, Upload } from "lucide-react";
+import { Copy, Download, KeyRound, Mail, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { Button, Card } from "../../components/ui";
@@ -33,10 +33,24 @@ export function SettingsPage() {
   const [imapPass, setImapPass] = useState("");
   const [imapMsg, setImapMsg] = useState<string | null>(null);
 
+  // Admin Access Codes
+  const [acLabel, setAcLabel] = useState("");
+  const [acMode, setAcMode] = useState<"temp_guest_login" | "invite_register">("temp_guest_login");
+  const [acTtlHours, setAcTtlHours] = useState<number>(24);
+  const [acMaxUses, setAcMaxUses] = useState<number>(1);
+  const [acAllowLabLlm, setAcAllowLabLlm] = useState<boolean>(false);
+  const [mintedCode, setMintedCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+
   const { data: aiConfigs = [] } = useQuery({ queryKey: ["ai-configs"], queryFn: api.listAiConfigs });
   const { data: apiKeys = [] } = useQuery({ queryKey: ["api-keys"], queryFn: api.listApiKeys });
   const { data: emailLogs = [] } = useQuery({ queryKey: ["email-logs"], queryFn: api.listEmailLogs });
   const { data: imapCfg } = useQuery({ queryKey: ["imap-config"], queryFn: api.getImapConfig });
+  const { data: accessCodes = [] } = useQuery({
+    queryKey: ["admin-access-codes"],
+    queryFn: api.listAccessCodes,
+    enabled: user?.role === "admin",
+  });
 
   const saveAiMut = useMutation({
     mutationFn: () =>
@@ -116,6 +130,28 @@ export function SettingsPage() {
     },
   });
 
+  const createCodeMut = useMutation({
+    mutationFn: () =>
+      api.createAccessCode({
+        label: acLabel.trim(),
+        mode: acMode,
+        allow_lab_llm: acAllowLabLlm,
+        max_uses: Math.max(1, Number(acMaxUses) || 1),
+        ttl_hours: acTtlHours,
+      }),
+    onSuccess: (res) => {
+      setAcLabel("");
+      setMintedCode(res.plaintext_code);
+      setCopiedCode(false);
+      qc.invalidateQueries({ queryKey: ["admin-access-codes"] });
+    },
+  });
+
+  const revokeCodeMut = useMutation({
+    mutationFn: (id: string) => api.revokeAccessCode(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-access-codes"] }),
+  });
+
   return (
     <div className="space-y-4">
       <div>
@@ -124,6 +160,153 @@ export function SettingsPage() {
           Encrypted BYOK model routing, dedicated inbound tracking alias, scoped API keys, and ZIP export/import.
         </p>
       </div>
+
+      {user?.role === "admin" && (
+        <Card className="p-4 space-y-3" data-testid="admin-access-codes-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-inkPrimary flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-gold" /> Access Codes &amp; Temporary Keys
+              </h2>
+              <p className="text-xs text-inkSecondary">
+                Mint SHA-256 hashed expiring invite codes or temporary guest passkeys (plaintext shown once).
+              </p>
+            </div>
+          </div>
+
+          <form
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+            onSubmit={(e) => {
+              e.preventDefault();
+              createCodeMut.mutate();
+            }}
+          >
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] font-medium text-inkSecondary mb-1">Label</label>
+              <input
+                required
+                value={acLabel}
+                onChange={(e) => setAcLabel(e.target.value)}
+                placeholder="Recruiter Demo / Beta Invite"
+                className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] font-medium text-inkSecondary mb-1">Mode</label>
+              <select
+                value={acMode}
+                onChange={(e) => setAcMode(e.target.value as "temp_guest_login" | "invite_register")}
+                className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
+              >
+                <option value="temp_guest_login">Temporary Guest Key</option>
+                <option value="invite_register">Expiring Invite Code</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-medium text-inkSecondary mb-1">TTL</label>
+              <select
+                value={acTtlHours}
+                onChange={(e) => setAcTtlHours(Number(e.target.value))}
+                className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono tabular-nums"
+              >
+                <option value={1}>1h</option>
+                <option value={24}>24h</option>
+                <option value={168}>7d</option>
+                <option value={720}>30d</option>
+              </select>
+            </div>
+            <div className="sm:col-span-1">
+              <label className="block text-[11px] font-medium text-inkSecondary mb-1">Uses</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={acMaxUses}
+                onChange={(e) => setAcMaxUses(Number(e.target.value))}
+                className="w-full px-2 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono tabular-nums"
+              />
+            </div>
+            <div className="sm:col-span-2 flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] text-inkSecondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={acAllowLabLlm}
+                  onChange={(e) => setAcAllowLabLlm(e.target.checked)}
+                  className="accent-gold"
+                />
+                Lab LLM
+              </label>
+              <Button type="submit" size="sm" disabled={createCodeMut.isPending}>
+                Mint
+              </Button>
+            </div>
+          </form>
+
+          {mintedCode && (
+            <div className="p-2.5 rounded bg-goldSoft border border-gold/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-mono break-all text-inkPrimary">
+                Copy once: <strong>{mintedCode}</strong>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText(mintedCode);
+                  setCopiedCode(true);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-borderStrong bg-surface text-[11px] font-medium"
+              >
+                <Copy className="w-3 h-3" /> {copiedCode ? "Copied" : "Copy"}
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            {accessCodes.map((c) => (
+              <div
+                key={c.id}
+                className="p-2 rounded bg-canvas border border-borderSubtle flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-inkPrimary">{c.label}</span>
+                  <span className="font-mono text-inkSecondary">{c.code_prefix}…</span>
+                  <span className="px-1.5 py-0.5 rounded bg-subtle text-[10px] font-mono text-inkSecondary">
+                    {c.mode === "temp_guest_login" ? "guest_key" : "invite"}
+                  </span>
+                  {c.allow_lab_llm && (
+                    <span className="px-1.5 py-0.5 rounded bg-goldSoft text-[10px] font-mono text-[#7A5714] dark:text-gold">
+                      Lab LLM
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 font-mono tabular-nums text-[11px]">
+                  <span className="text-inkSecondary">
+                    {c.use_count}/{c.max_uses} uses
+                  </span>
+                  <span className="text-inkMuted">exp {new Date(c.expires_at).toLocaleString()}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded uppercase font-semibold ${
+                      c.status === "active"
+                        ? "bg-statusLive/15 text-statusLive"
+                        : "bg-statusDanger/10 text-statusDanger"
+                    }`}
+                  >
+                    {c.status}
+                  </span>
+                  {c.status === "active" && (
+                    <button
+                      type="button"
+                      onClick={() => revokeCodeMut.mutate(c.id)}
+                      className="text-statusDanger hover:underline font-sans"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* BYOK LLM */}

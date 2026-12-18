@@ -25,9 +25,11 @@ class AuthContext:
     scopes: set[str]
 
 
-def create_access_token(user: User) -> tuple[str, int]:
+def create_access_token(user: User, expires_seconds: int | None = None) -> tuple[str, int]:
     settings = get_settings()
-    ttl_seconds = settings.jwt_access_expire_minutes * 60
+    default_ttl = settings.jwt_access_expire_minutes * 60
+    ttl_seconds = min(default_ttl, expires_seconds) if expires_seconds is not None else default_ttl
+    ttl_seconds = max(1, int(ttl_seconds))
     now = datetime.now(UTC)
     payload = {
         "sub": str(user.id),
@@ -61,11 +63,15 @@ def decode_access_token(token: str) -> dict:
 
 
 async def issue_refresh_token(
-    db: AsyncSession, user: User, device_info: str | None = None
+    db: AsyncSession,
+    user: User,
+    device_info: str | None = None,
+    expires_at_override: datetime | None = None,
 ) -> str:
     settings = get_settings()
     raw_token, token_hash = generate_refresh_token()
-    expires_at = datetime.now(UTC) + timedelta(days=settings.jwt_refresh_expire_days)
+    default_exp = datetime.now(UTC) + timedelta(days=settings.jwt_refresh_expire_days)
+    expires_at = min(default_exp, expires_at_override) if expires_at_override else default_exp
     record = RefreshToken(
         user_id=user.id,
         token_hash=token_hash,
@@ -77,15 +83,23 @@ async def issue_refresh_token(
     return raw_token
 
 
-def set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+def set_auth_cookies(
+    response: Response,
+    access_token: str,
+    refresh_token: str,
+    access_max_age: int | None = None,
+    refresh_max_age: int | None = None,
+) -> None:
     settings = get_settings()
+    a_age = max(1, int(access_max_age)) if access_max_age is not None else settings.jwt_access_expire_minutes * 60
+    r_age = max(1, int(refresh_max_age)) if refresh_max_age is not None else settings.jwt_refresh_expire_days * 86400
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
         value=access_token,
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
-        max_age=settings.jwt_access_expire_minutes * 60,
+        max_age=a_age,
         path="/",
     )
     response.set_cookie(
@@ -94,7 +108,7 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str) 
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
-        max_age=settings.jwt_refresh_expire_days * 86400,
+        max_age=r_age,
         path="/api/v1/auth",
     )
 

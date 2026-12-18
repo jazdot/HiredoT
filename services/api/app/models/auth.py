@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,6 +20,9 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
     preferences_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     inbound_track_alias: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    allow_lab_llm: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -104,3 +107,24 @@ class UserEmailConfig(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped[User] = relationship(back_populates="email_config")
+
+
+class AccessCode(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """SHA-256 hashed expiring invite codes and temporary guest access passkeys."""
+
+    __tablename__ = "access_codes"
+
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    code_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    allow_lab_llm: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    max_uses: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
+    use_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )

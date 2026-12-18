@@ -560,3 +560,167 @@ async def test_phase10_invite_gate_lab_llm_allowlist_and_cf_client_ip(
             assert byok_cfg.provider == "openai" and byok_cfg.api_key == "sk-user-byok-123456"
     finally:
         get_settings.cache_clear()
+
+
+async def test_phase10_1_access_codes_invite_guest_admin_and_lockout(
+    client: AsyncClient, monkeypatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+    from sqlalchemy import select
+    from app.ai.llm_router import resolve_user_llm_config
+    from app.core.config import get_settings
+    from app.core.crypto import sha256_hex
+    from app.core.database import get_session_factory
+    from app.models.auth import AccessCode, User
+
+    # Seed one non-admin candidate and promote an admin user directly in DB
+    reg_admin = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "root-admin@example.com", "password": "StrongPassword123!", "full_name": "Root Admin"},
+    )
+    assert reg_admin.status_code == 201
+    admin_tok = reg_admin.json()["access_token"]
+    admin_uid = UUID(reg_admin.json()["user"]["id"])
+
+    reg_norm = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "regular@example.com", "password": "StrongPassword123!", "full_name": "Regular User"},
+    )
+    assert reg_norm.status_code == 201
+    norm_tok = reg_norm.json()["access_token"]
+
+    async with get_session_factory()() as db:
+        u = await db.get(User, admin_uid)
+        assert u is not None
+        u.role = "admin"
+        await db.commit()
+
+    # Non-admin MUST be blocked from /api/v1/admin/access-codes (403)
+    non_admin_list = await client.get(
+        "/api/v1/admin/access-codes",
+        headers={"Authorization": f"Bearer {norm_tok}"},
+    )
+    assert non_admin_list.status_code == 403
+
+    admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+    # 1. Mint expiring invite code (allow_lab_llm=True, max_uses=1)
+    inv_res = await client.post(
+        "/api/v1/admin/access-codes",
+        headers=admin_hdr,
+        json={"label": "VIP Invite", "mode": "invite_register", "allow_lab_llm": True, "max_uses": 1, "ttl_hours": 24},
+    )
+    assert inv_res.status_code == 201
+    inv_plain = inv_res.json()["plaintext_code"]
+    inv_id = UUID(inv_res.json()["id"])
+    assert inv_plain.startswith("hdt_inv_")
+
+    # Plaintext is NEVER stored in DB or returned on GET list
+    async with get_session_factory()() as db:
+        row = await db.get(AccessCode, inv_id)
+        assert row is not None
+        assert row.code_hash == sha256_hex(inv_plain)
+        assert row.code_hash != inv_plain
+    listed = await client.get("/api/v1/admin/access-codes", headers=admin_hdr)
+    assert listed.status_code == 200
+    assert inv_plain not in listed.text
+
+    # 2. Switch to invite-only mode; redeem invite_register -> 201 + atomic increment + allow_lab_llm persisted
+    monkeypatch.setenv("ALLOW_PUBLIC_REGISTRATION", "false")
+    monkeypatch.setenv("REGISTRATION_INVITE_CODES", "")
+    get_settings.cache_clear()
+    try:
+        reg_inv = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "invited-db@example.com",
+                "password": "StrongPassword123!",
+                "full_name": "Invited DB User",
+                "invite_code": inv_plain,
+            },
+        )
+        assert reg_inv.status_code == 201
+        assert reg_inv.json()["user"]["allow_lab_llm"] is True
+
+        async with get_session_factory()() as db:
+            row = await db.get(AccessCode, inv_id)
+            assert row is not None and row.use_count == 1
+
+        # Exhausted max_uses -> 403
+        exhausted = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "invited-second@example.com",
+                "password": "StrongPassword123!",
+                "full_name": "Second User",
+                "invite_code": inv_plain,
+            },
+        )
+        assert exhausted.status_code == 403
+
+        # Expired invite_register code -> 403
+        exp_inv_res = await client.post(
+            "/api/v1/admin/access-codes",
+            headers=admin_hdr,
+            json={"label": "Expired Invite", "mode": "invite_register", "allow_lab_llm": False, "max_uses": 5, "ttl_hours": 1},
+        )
+        exp_inv_plain = exp_inv_res.json()["plaintext_code"]
+        exp_inv_id = UUID(exp_inv_res.json()["id"])
+        async with get_session_factory()() as db:
+            r_exp = await db.get(AccessCode, exp_inv_id)
+            assert r_exp is not None
+            r_exp.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+            await db.commit()
+        exp_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "late@example.com", "password": "StrongPassword123!", "full_name": "Late", "invite_code": exp_inv_plain},
+        )
+        assert exp_reg.status_code == 403
+
+        # 3. Mint temp_guest_login (ttl=48h, allow_lab_llm=False) -> 200, role=guest, session_expires_at <= now+24h
+        gst_res = await client.post(
+            "/api/v1/admin/access-codes",
+            headers=admin_hdr,
+            json={"label": "Recruiter Pass", "mode": "temp_guest_login", "allow_lab_llm": False, "max_uses": 2, "ttl_hours": 48},
+        )
+        assert gst_res.status_code == 201
+        gst_plain = gst_res.json()["plaintext_code"]
+        gst_id = UUID(gst_res.json()["id"])
+
+        client.cookies.clear()
+        before = datetime.now(UTC)
+        g_login = await client.post("/api/v1/auth/code-login", json={"code": gst_plain})
+        assert g_login.status_code == 200
+        g_body = g_login.json()
+        assert g_body["user"]["role"] == "guest"
+        assert g_body["user"]["allow_lab_llm"] is False
+        sess_exp = datetime.fromisoformat(g_body["session_expires_at"])
+        assert sess_exp <= before + timedelta(hours=24, seconds=5)
+        assert "hiredot_access" in g_login.cookies and "hiredot_refresh" in g_login.cookies
+
+        # Guest with allow_lab_llm=False is blocked from shared lab LLM even when LAB_LLM_ALLOWED_EMAILS is empty
+        async with get_session_factory()() as db:
+            g_cfg = await resolve_user_llm_config(db, UUID(g_body["user"]["id"]))
+            assert g_cfg.provider == "deterministic"
+
+        # Revoke guest code -> existing refresh token revoked (401) and subsequent code-login rejected (403)
+        rev = await client.post(f"/api/v1/admin/access-codes/{gst_id}/revoke", headers=admin_hdr)
+        assert rev.status_code == 200 and rev.json()["status"] == "revoked"
+
+        ref_after_rev = await client.post("/api/v1/auth/refresh", json={"refresh_token": g_body["refresh_token"]})
+        assert ref_after_rev.status_code == 401
+        login_after_rev = await client.post("/api/v1/auth/code-login", json={"code": gst_plain})
+        assert login_after_rev.status_code == 403
+
+        # 4. Brute-force exponential backoff lockout on /code-login from CF-Connecting-IP -> 429
+        client.cookies.clear()
+        bf_hdr = {"CF-Connecting-IP": "198.51.100.88"}
+        for _ in range(5):
+            r_bad = await client.post("/api/v1/auth/code-login", headers=bf_hdr, json={"code": "wrong-key-999"})
+            assert r_bad.status_code == 403
+        r_locked = await client.post("/api/v1/auth/code-login", headers=bf_hdr, json={"code": "wrong-key-999"})
+        assert r_locked.status_code == 429
+        assert int(r_locked.headers.get("retry-after", "0")) > 0
+    finally:
+        get_settings.cache_clear()

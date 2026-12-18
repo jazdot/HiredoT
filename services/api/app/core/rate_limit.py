@@ -89,3 +89,31 @@ async def enforce_rate_limit(key: str, max_requests: int, window_seconds: int) -
             detail="Too many requests; please wait and try again.",
             headers={"Retry-After": str(window_seconds)},
         )
+
+
+async def check_auth_backoff(scope_key: str) -> None:
+    """Reject requests with 429 if exponential failure lockout is active for scope_key."""
+    redis = get_redis()
+    ttl = await redis.ttl(f"rl_lock:{scope_key}")
+    if ttl and int(ttl) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed attempts; locked for {int(ttl)}s.",
+            headers={"Retry-After": str(int(ttl))},
+        )
+
+
+async def record_auth_failure(scope_key: str, *, threshold: int = 5) -> None:
+    """Track consecutive invalid auth attempts and trigger exponential backoff lockout."""
+    redis = get_redis()
+    fail_key = f"rl_fail:{scope_key}"
+    fails = await redis.incr(fail_key)
+    await redis.expire(fail_key, 900)
+    if fails >= threshold:
+        backoff_s = min(900, 15 * (2 ** (fails - threshold)))
+        await redis.set(f"rl_lock:{scope_key}", "1", ex=backoff_s)
+
+
+async def clear_auth_failures(scope_key: str) -> None:
+    redis = get_redis()
+    await redis.delete(f"rl_fail:{scope_key}", f"rl_lock:{scope_key}")

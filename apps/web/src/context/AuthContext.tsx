@@ -7,6 +7,7 @@ interface AuthCtx {
   loading: boolean;
   registrationMode: "invite_only" | "open";
   login: (email: string, password: string) => Promise<void>;
+  codeLogin: (code: string) => Promise<void>;
   register: (
     email: string,
     password: string,
@@ -23,6 +24,7 @@ const AuthContext = createContext<AuthCtx>({
   loading: true,
   registrationMode: "open",
   login: async () => {},
+  codeLogin: async () => {},
   register: async () => {},
   logout: async () => {},
   refreshUser: async () => {},
@@ -56,6 +58,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
   };
 
+  const codeLogin = async (code: string) => {
+    const res = await api.codeLogin({ code });
+    setUser(res.user);
+  };
+
   const register = async (
     email: string,
     password: string,
@@ -79,7 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, registrationMode, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, registrationMode, login, codeLogin, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

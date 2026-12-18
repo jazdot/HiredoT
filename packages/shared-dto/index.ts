@@ -1,6 +1,6 @@
 /** Shared TypeScript DTO contracts consumed by apps/web and apps/extension. */
 
-export type UserRole = "candidate" | "employer" | "admin";
+export type UserRole = "candidate" | "employer" | "guest" | "admin";
 
 export type ApplicationStage =
   | "saved"
@@ -22,6 +22,7 @@ export interface UserDTO {
   timezone: string;
   preferences_json: Record<string, unknown>;
   inbound_track_alias: string;
+  allow_lab_llm?: boolean;
   created_at: string;
 }
 
@@ -31,6 +32,7 @@ export interface AuthTokenResponseDTO {
   token_type: string;
   expires_in: number;
   user: UserDTO;
+  session_expires_at?: string | null;
 }
 
 export interface CompanySummaryDTO {
@@ -280,4 +282,23 @@ export interface StarStoryDTO {
   provenance: "profile_verified" | "user_stated" | "derived_unverified" | "user_cannot_confirm";
   verified_at: string | null;
   created_at: string;
+}
+
+
+export interface AccessCodeDTO {
+  id: string;
+  label: string;
+  code_prefix: string;
+  mode: "invite_register" | "temp_guest_login" | string;
+  allow_lab_llm: boolean;
+  max_uses: number;
+  use_count: number;
+  expires_at: string;
+  revoked_at: string | null;
+  status: "active" | "revoked" | "expired" | "exhausted";
+  created_at: string;
+}
+
+export interface AccessCodeCreateResponseDTO extends AccessCodeDTO {
+  plaintext_code: string;
 }

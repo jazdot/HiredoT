@@ -50,6 +50,7 @@ class UserOut(BaseModel):
     timezone: str
     preferences_json: dict
     inbound_track_alias: str
+    allow_lab_llm: bool = False
     created_at: datetime
 
 
@@ -65,6 +66,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserOut
+    session_expires_at: datetime | None = None
 
 
 class ApiKeyCreateRequest(BaseModel):
@@ -87,3 +89,34 @@ class ApiKeyOut(BaseModel):
 
 class ApiKeyCreatedResponse(ApiKeyOut):
     raw_key: str
+
+
+class CodeLoginRequest(BaseModel):
+    code: str = Field(min_length=4, max_length=128)
+    device_info: str | None = Field(default=None, max_length=255)
+
+
+class AccessCodeCreateRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=120)
+    mode: Literal["invite_register", "temp_guest_login"] = "temp_guest_login"
+    allow_lab_llm: bool = False
+    max_uses: int = Field(default=1, ge=1, le=500)
+    ttl_hours: int = Field(default=24, ge=1, le=720)
+
+
+class AccessCodeOut(BaseModel):
+    id: UUID
+    label: str
+    code_prefix: str
+    mode: str
+    allow_lab_llm: bool
+    max_uses: int
+    use_count: int
+    expires_at: datetime
+    revoked_at: datetime | None = None
+    status: Literal["active", "revoked", "expired", "exhausted"]
+    created_at: datetime
+
+
+class AccessCodeCreatedResponse(AccessCodeOut):
+    plaintext_code: str
