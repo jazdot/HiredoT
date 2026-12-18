@@ -1,25 +1,28 @@
 import React from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api/client";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
+import { api } from "./api/client";
 import { AppShell } from "./components/AppShell";
 import { HiredoTLogo } from "./components/HiredoTLogo";
-import { PwaUpdateToast } from "./components/PwaUpdateToast";
 import { SkeletonList } from "./components/ui";
+import { PwaUpdateToast } from "./components/PwaUpdateToast";
 import { AuthPage } from "./features/auth/AuthPage";
 import { CockpitPage } from "./features/cockpit/CockpitPage";
-import { OnboardingFlow } from "./features/onboarding/OnboardingFlow";
 import { FeedPage } from "./features/feed/FeedPage";
 import { ShareCapturePage } from "./features/feed/ShareCapturePage";
 import { PipelinePage } from "./features/pipeline/PipelinePage";
 import { StudioPage } from "./features/studio/StudioPage";
-import { OpsPage } from "./features/ops/OpsPage";
 import { CrmPage } from "./features/crm/CrmPage";
 import { AnalyticsPage } from "./features/analytics/AnalyticsPage";
-import { EmployerPage } from "./features/employer/EmployerPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { OnboardingFlow } from "./features/onboarding/OnboardingFlow";
+import { AdminPage } from "./features/admin/AdminPage";
+import { EmployerCockpitPage } from "./features/employer/EmployerCockpitPage";
+import { EmployerRolesPage } from "./features/employer/EmployerRolesPage";
+import { EmployerApplicantsPage } from "./features/employer/EmployerApplicantsPage";
+import { EmployerCompanyPage } from "./features/employer/EmployerCompanyPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,7 +31,7 @@ const queryClient = new QueryClient({
 });
 
 function ProtectedWorkspace() {
-  const { user } = useAuth();
+  const { user, workspaceRole } = useAuth();
   const qc = useQueryClient();
   const location = useLocation();
   const [skipped, setSkipped] = React.useState(
@@ -44,7 +47,11 @@ function ProtectedWorkspace() {
   });
 
   const isExplicitOnboarding = location.pathname === "/onboarding";
-  const isDefaultCockpitRoute = location.pathname === "/" || location.pathname === "/cockpit";
+  const isDefaultCockpitRoute =
+    location.pathname === "/" ||
+    (workspaceRole === "employer"
+      ? location.pathname === "/employer/cockpit"
+      : location.pathname === "/cockpit");
 
   if (isDefaultCockpitRoute && isLoading) {
     return (
@@ -61,9 +68,9 @@ function ProtectedWorkspace() {
     Boolean(state) &&
     (!state!.onboarding_completed || launchHold) &&
     !skipped &&
-    user?.role !== "guest";
+    user?.role !== "guest" &&
+    !(user?.role === "admin" && workspaceRole === "employer");
 
-  // Render distraction-free OnboardingFlow completely OUTSIDE AppShell
   if (isExplicitOnboarding || autoTrigger) {
     return (
       <OnboardingFlow
@@ -87,12 +94,22 @@ function ProtectedWorkspace() {
   return <AppShell />;
 }
 
+function AdminRouteGuard() {
+  const { user, workspaceRole } = useAuth();
+  if (user?.role !== "admin") {
+    return <Navigate to={workspaceRole === "employer" ? "/employer/cockpit" : "/cockpit"} replace />;
+  }
+  return <AdminPage />;
+}
+
 function AppRoutes() {
-  const { user, loading, workspaceReadySplash } = useAuth();
+  const { user, loading, workspaceRole } = useAuth();
+  const { workspaceReadySplash } = useAuth();
+
   if (loading) {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center">
-        <HiredoTLogo variant="mark" className="w-10 h-10 animate-pulse" />
+        <HiredoTLogo variant="mark" animation="loading" className="w-12 h-12" />
       </div>
     );
   }
@@ -111,31 +128,48 @@ function AppRoutes() {
         data-testid="workspace-ready-splash"
         className="min-h-screen bg-canvas flex flex-col items-center justify-center gap-3 p-6 transition-opacity duration-200"
       >
-        <HiredoTLogo variant="stacked" className="h-24 w-auto" />
-        <p className="text-[11px] font-mono uppercase tracking-[0.25em] text-gold font-semibold">
-          WORKSPACE READY
-        </p>
+        <HiredoTLogo variant="stacked" animation="landing" className="h-24 w-auto" />
       </div>
     );
   }
 
+  const isEmployer = workspaceRole === "employer";
+  const defaultHome = isEmployer ? "/employer/cockpit" : "/cockpit";
+
   return (
     <Routes>
-      <Route path="/login" element={<Navigate to="/cockpit" replace />} />
+      <Route path="/login" element={<Navigate to={defaultHome} replace />} />
       <Route element={<ProtectedWorkspace />}>
-        <Route path="/" element={<CockpitPage />} />
-        <Route path="/cockpit" element={<CockpitPage />} />
+        <Route path="/" element={<Navigate to={defaultHome} replace />} />
         <Route path="/onboarding" element={<Outlet />} />
-        <Route path="/feed" element={<FeedPage />} />
-        <Route path="/share-capture" element={<ShareCapturePage />} />
-        <Route path="/pipeline" element={<PipelinePage />} />
-        <Route path="/studio" element={<StudioPage />} />
-        <Route path="/ops" element={<OpsPage />} />
-        <Route path="/crm" element={<CrmPage />} />
-        <Route path="/analytics" element={<AnalyticsPage />} />
-        <Route path="/employer" element={<EmployerPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/cockpit" replace />} />
+        <Route path="/admin" element={<AdminRouteGuard />} />
+        <Route
+          path="/ops"
+          element={<Navigate to={user.role === "admin" ? "/admin" : defaultHome} replace />}
+        />
+
+        {isEmployer ? (
+          <>
+            <Route path="/employer" element={<Navigate to="/employer/cockpit" replace />} />
+            <Route path="/employer/cockpit" element={<EmployerCockpitPage />} />
+            <Route path="/employer/roles" element={<EmployerRolesPage />} />
+            <Route path="/employer/applicants" element={<EmployerApplicantsPage />} />
+            <Route path="/employer/company" element={<EmployerCompanyPage />} />
+            <Route path="*" element={<Navigate to="/employer/cockpit" replace />} />
+          </>
+        ) : (
+          <>
+            <Route path="/cockpit" element={<CockpitPage />} />
+            <Route path="/feed" element={<FeedPage />} />
+            <Route path="/share-capture" element={<ShareCapturePage />} />
+            <Route path="/pipeline" element={<PipelinePage />} />
+            <Route path="/studio" element={<StudioPage />} />
+            <Route path="/crm" element={<CrmPage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="*" element={<Navigate to="/cockpit" replace />} />
+          </>
+        )}
       </Route>
     </Routes>
   );

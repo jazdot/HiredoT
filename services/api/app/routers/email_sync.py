@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.crypto import constant_time_equals, encrypt_secret
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_candidate_or_admin
 from app.email_sync.parser import fetch_recent_imap_messages, process_inbound_email
 from app.models.auth import User, UserEmailConfig
 from app.models.pipeline import Application, ApplicationEvent, InboundEmailLog
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/v1/email-sync", tags=["email-sync"])
 
 @router.get("/logs", response_model=list[InboundEmailLogOut])
 async def list_email_logs(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[InboundEmailLogOut]:
     rows = (
@@ -44,7 +44,7 @@ async def list_email_logs(
 async def ingest_inbound_email_for_user(
     payload: InboundEmailIngestRequest,
     prefer_llm: bool = Query(default=False),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> InboundEmailLogOut:
     log = await process_inbound_email(
@@ -91,7 +91,7 @@ async def inbound_webhook(
 @router.post("/logs/{log_id}/confirm", response_model=InboundEmailLogOut)
 async def confirm_email_stage(
     log_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> InboundEmailLogOut:
     log = (
@@ -132,7 +132,7 @@ async def confirm_email_stage(
 @router.post("/logs/{log_id}/undo", response_model=InboundEmailLogOut)
 async def undo_email_stage(
     log_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> InboundEmailLogOut:
     log = (
@@ -167,7 +167,7 @@ async def undo_email_stage(
 
 @router.get("/imap-config")
 async def get_imap_config(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     cfg = (
@@ -189,7 +189,7 @@ async def get_imap_config(
 @router.put("/imap-config")
 async def upsert_imap_config(
     payload: ImapConfigUpsertRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     cfg = (
@@ -211,7 +211,7 @@ async def upsert_imap_config(
 
 @router.post("/imap-sync")
 async def trigger_imap_sync(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     cfg = (

@@ -87,14 +87,14 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: "Open Cockpit" }).click();
 
     // 3. Bento Executive Cockpit + Floating Left Dock
-    await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Cockpit" })).toBeVisible();
     await expect(page.getByText("FIRST-MOVER WINDOW")).toBeVisible();
     await expect(page.getByTestId("desktop-dock")).toBeVisible();
     await assertNoBrokenImages(page);
 
     // 4. Feed Track Switcher + Compact JIT Sheet + Add Job + Live 8-Block Eval
     await page.getByTestId("desktop-dock").getByRole("link", { name: "Feed" }).click();
-    await expect(page.getByRole("heading", { name: "Live Job Discovery" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Feed" })).toBeVisible();
     await expect(page.getByTestId("jit-banner-feed_comp")).toBeVisible();
     await page.getByTestId("jit-setup-btn-feed_comp").click();
     await expect(page.getByTestId("jit-sheet-feed_comp")).toBeVisible();
@@ -154,39 +154,38 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await expect(page.getByText(/Fact Verification Gate PASSED/i)).toBeVisible({ timeout: 240000 });
     await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30000 });
 
-    // 6. Command Palette -> Runner & Logs
-    await page.keyboard.press("Control+k");
-    await expect(page.getByPlaceholder(/Jump to workspace, action, or live job/i)).toBeVisible();
-    await page.getByPlaceholder(/Jump to workspace, action, or live job/i).fill("Runner");
-    await page.getByRole("button", { name: /Runner & Ingestion Logs/i }).click();
-    await expect(page.getByTestId("ops-runner-logs")).toBeVisible();
-
-    // 7. Ops -> Profile & Setup Hub Persistence
-    await page.getByRole("button", { name: "Profile & Setup" }).click();
+    // 6. Settings -> Profile & Setup Hub Persistence
+    await page.goto("/settings?tab=profile");
     await expect(page.getByRole("heading", { name: /Unified Profile & Calibration Hub/i })).toBeVisible();
     const minSalInput = page.locator('input[type="number"]').nth(1);
     await expect(minSalInput).toHaveValue("155000");
 
-    // 8. Ops -> Admin Access Directory Slide-Up Sheet + Guest Key Login
+    // 7. Admin Console -> Command Palette -> Runner & Logs + Access Directory Guest Key Login
     promoteCanaryAdmin(candEmail);
-    await page.goto("/ops?tab=access");
-    await expect(page.getByTestId("ops-access-directory")).toBeVisible();
-    await page.getByTestId("open-access-sheet-btn").click();
-    await expect(page.getByTestId("access-code-sheet")).toBeVisible();
-    await page.getByPlaceholder("Recruiter Demo / Phase 11 Pass").fill(`E2E Guest Pass ${ts}`);
-    await page.getByRole("button", { name: "6h", exact: true }).click();
-    await page.getByRole("button", { name: "Create Access Code" }).click();
-    const mintedText = await page.locator("code").filter({ hasText: "hdt_gst_" }).textContent();
-    expect(mintedText).toContain("hdt_gst_");
+    await page.reload();
+    await expect(page.getByTestId("command-palette-trigger")).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await expect(page.getByPlaceholder(/Jump to workspace/i)).toBeVisible();
+    await page.getByPlaceholder(/Jump to workspace/i).fill("Admin");
+    await page.getByRole("button", { name: /Admin Console/i }).click();
+    await expect(page.getByTestId("admin-console-page")).toBeVisible();
+
+    await page.getByPlaceholder("Recruiter Demo / Beta Invite").fill(`E2E Guest Pass ${ts}`);
+    await page.getByRole("button", { name: "Mint", exact: true }).click();
+    const mintedStrong = await page.locator("strong").filter({ hasText: "hdt_gst_" }).textContent();
+    expect(mintedStrong).toContain("hdt_gst_");
+
+    await page.getByRole("button", { name: /Runner & Logs/i }).click();
+    await expect(page.getByText("Watchlist Scanner")).toBeVisible();
 
     await page.getByLabel("Account menu").click();
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: "Sign Out" }).click();
     await page.getByTestId("toggle-temp-key").click();
-    await page.getByPlaceholder("hdt_gst_...").fill((mintedText || "").trim());
+    await page.getByPlaceholder("hdt_gst_...").fill((mintedStrong || "").trim());
     await page.getByRole("button", { name: "Sign In with Access Key" }).click();
-    await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Cockpit" })).toBeVisible();
     await page.getByLabel("Account menu").click();
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: "Sign Out" }).click();
 
     // 9. Employer Onboarding & Direct Verified Role (switch cleanly from Step 1)
     const empEmail = `e2e-emp-${ts}@example.com`;
@@ -205,7 +204,9 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: /Next: On-Time SLA Pledge/i }).click();
     await page.getByTestId("complete-employer-onboarding").click();
     await page.getByRole("button", { name: "Manage Roles" }).click();
+    await expect(page).toHaveURL(/\/employer\/roles/);
     await expect(page.getByText("Verified On-Time").first()).toBeVisible();
+    await page.getByRole("button", { name: /Post Role/i }).first().click();
 
     await page.getByPlaceholder("Role Title").fill("E2E Cloud Architect");
     await page.getByPlaceholder("https://company.com/jobs/1").fill(`https://e2enovagrid${ts}.io/jobs/1`);
@@ -238,20 +239,19 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
 
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
     await page.getByTestId("skip-onboarding-btn").click();
-    await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Cockpit" })).toBeVisible();
     await expect(page.getByTestId("mobile-bottom-nav")).toBeVisible();
 
     const tabs = [
-      { label: "Cockpit", heading: "Executive Cockpit" },
-      { label: "Feed", heading: "Live Job Discovery" },
-      { label: "Pipeline", heading: "Application Pipeline" },
-      { label: "Studio", heading: /Resume & Proof Studio/i },
-      { label: "Ops", heading: "Ops Command Center" },
+      { label: "Cockpit", heading: "Cockpit" },
+      { label: "Feed", heading: "Feed" },
+      { label: "Pipeline", heading: "Pipeline" },
+      { label: "Studio", heading: "Studio" },
     ];
 
     for (const tab of tabs) {
       await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: tab.label }).click();
-      await expect(page.getByRole("heading", { name: tab.heading })).toBeVisible();
+      await expect(page.getByRole("heading", { name: tab.heading, exact: true })).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       expect(overflow, `Mobile overflow detected at ${tab.label}`).toBe(false);
     }
@@ -261,8 +261,9 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await expect(async () => {
       expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(14, 15, 18)");
     }).toPass();
-    await page.getByRole("button", { name: "Runner & Logs" }).click();
-    await expect(page.getByTestId("ops-runner-logs")).toBeVisible();
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "Analytics" }).click();
+    await expect(page.getByRole("heading", { name: "Analytics", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
     await assertNoBrokenImages(page);
     expect(errors).toEqual([]);

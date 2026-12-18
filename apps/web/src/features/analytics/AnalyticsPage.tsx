@@ -1,6 +1,7 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { HorizontalScrollStrip } from "../../components/HorizontalScrollStrip";
 import { Card, ErrorState, SkeletonList } from "../../components/ui";
 
 export function AnalyticsPage() {
@@ -22,12 +23,7 @@ export function AnalyticsPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-inkPrimary">Funnel Analytics &amp; AI Cost Ledger</h1>
-        <p className="text-xs text-inkSecondary">
-          Stage velocity, rejection gap diagnostics, and transparent per-call LLM token telemetry.
-        </p>
-      </div>
+      <h1 className="text-xl font-bold text-inkPrimary">Analytics</h1>
 
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -100,7 +96,7 @@ export function AnalyticsPage() {
         <div className="p-4 border-b border-borderSubtle">
           <h2 className="text-sm font-bold text-inkPrimary">Recent AI Usage Ledger</h2>
         </div>
-        <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+        <HorizontalScrollStrip edgeFromClassName="from-surface" innerClassName="w-full">
           <table className="w-full min-w-[640px] text-left text-xs">
           <thead className="bg-subtle/50 text-inkSecondary border-b border-borderSubtle">
             <tr>
@@ -129,7 +125,7 @@ export function AnalyticsPage() {
             ))}
           </tbody>
           </table>
-        </div>
+        </HorizontalScrollStrip>
       </Card>
     </div>
   );

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
-import { KeyRound, Moon, ShieldCheck, Sun } from "lucide-react";
+import { KeyRound, Moon, Sun } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
 import { HiredoTLogo } from "../../components/HiredoTLogo";
@@ -25,6 +25,7 @@ export function AuthPage() {
   const [accessKey, setAccessKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [logoSpinTick, setLogoSpinTick] = useState(0);
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const cordGroupRef = useRef<SVGGElement | null>(null);
@@ -57,6 +58,7 @@ export function AuthPage() {
       );
     }
     toggleTheme();
+    setLogoSpinTick((t) => t + 1);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
@@ -118,7 +120,7 @@ export function AuthPage() {
       <div className="w-full max-w-5xl mx-auto flex items-center justify-end pb-3 md:pb-2">
         <button
           type="button"
-          onClick={toggleTheme}
+          onClick={() => { toggleTheme(); setLogoSpinTick((t) => t + 1); }}
           aria-label="Toggle theme"
           className="dotrade-press w-10 h-10 rounded-full border border-borderSubtle bg-surface text-inkSecondary hover:text-inkPrimary flex items-center justify-center shadow-sm"
         >
@@ -249,11 +251,14 @@ export function AuthPage() {
           ref={cardRef}
           className="w-full max-w-md mx-auto rounded-[24px] bg-surface border border-borderSubtle shadow-[var(--card-shadow)] p-6 sm:p-8 space-y-5"
         >
-          <div data-auth-stagger className="flex flex-col items-center text-center space-y-2.5">
-            <HiredoTLogo variant="stacked" className="h-20 w-auto" />
-            <p className="text-xs text-inkSecondary max-w-xs">
-              Editorial-precision career intelligence, fact-locked resumes, and direct application CRM.
-            </p>
+          <div data-auth-stagger className="flex flex-col items-center text-center">
+            <HiredoTLogo
+              variant="stacked"
+              animation="login"
+              triggerSpin={logoSpinTick}
+              isSubmitting={busy}
+              className="h-24 w-auto"
+            />
           </div>
 
           {/* Single-Line Segmented 3-Tab Switcher */}
@@ -266,6 +271,7 @@ export function AuthPage() {
               type="button"
               onClick={() => {
                 setMode("login");
+                setLogoSpinTick((t) => t + 1);
                 setError(null);
               }}
               className={cn(
@@ -280,6 +286,7 @@ export function AuthPage() {
               data-testid="toggle-temp-key"
               onClick={() => {
                 setMode("code");
+                setLogoSpinTick((t) => t + 1);
                 setError(null);
               }}
               className={cn(
@@ -294,6 +301,7 @@ export function AuthPage() {
               type="button"
               onClick={() => {
                 setMode("register");
+                setLogoSpinTick((t) => t + 1);
                 setError(null);
               }}
               className={cn(
@@ -360,7 +368,7 @@ export function AuthPage() {
                     {registrationMode === "invite_only" && (
                       <div>
                         <label className="block text-xs font-medium text-inkSecondary mb-1.5">
-                          Invite Code <span className="text-inkMuted font-normal">(invite-only)</span>
+                          Invite Code
                         </label>
                         <input
                           value={inviteCode}
@@ -417,19 +425,7 @@ export function AuthPage() {
             </Button>
           </form>
 
-          <div
-            data-auth-stagger
-            className="pt-3 border-t border-borderSubtle flex items-center justify-between text-[11px] font-mono text-inkMuted"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-inkSecondary" />
-              {registrationMode === "invite_only" ? "Protected Session · Invite-Only" : "Protected Session"}
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-statusLive">
-              <span className="w-1.5 h-1.5 rounded-full bg-statusLive" />
-              Online
-            </span>
-          </div>
+
         </div>
       </div>
     </div>

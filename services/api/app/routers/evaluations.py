@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.pipeline import evaluate_job_for_user, generate_draft_answers_for_evaluation, generate_gambit_pitch
 from app.core.database import get_db
-from app.core.security import get_current_user, require_scopes
+from app.core.security import get_current_user, require_scopes, require_candidate_or_admin, require_candidate_scopes
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company
 from app.models.pipeline import JobEvaluation
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/v1/evaluations", tags=["evaluations"])
 
 @router.get("", response_model=list[JobEvaluationOut])
 async def list_evaluations(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[JobEvaluationOut]:
     rows = (
@@ -38,7 +38,7 @@ async def list_evaluations(
 async def create_gambit_pitch(
     payload: GambitPitchRequest,
     async_mode: bool = Query(default=False),
-    user: User = Depends(require_scopes("evaluations:write")),
+    user: User = Depends(require_candidate_scopes("evaluations:write")),
     db: AsyncSession = Depends(get_db),
 ):
     company = await db.get(Company, payload.company_id)
@@ -86,7 +86,7 @@ async def create_gambit_pitch(
 @router.get("/tasks/{task_id}")
 async def get_evaluation_task_status(
     task_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
 ) -> dict:
     state = await get_ai_task_state(task_id)
     if not state or state.get("user_id") != str(user.id):
@@ -107,7 +107,7 @@ async def get_evaluation_task_status(
 @router.get("/{job_id}", response_model=JobEvaluationOut)
 async def get_evaluation(
     job_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> JobEvaluationOut:
     row = (
@@ -128,7 +128,7 @@ async def run_evaluation(
     job_id: UUID,
     payload: EvaluateJobRequest | None = None,
     async_mode: bool = Query(default=False),
-    user: User = Depends(require_scopes("evaluations:write")),
+    user: User = Depends(require_candidate_scopes("evaluations:write")),
     db: AsyncSession = Depends(get_db),
 ):
     job = await db.get(CanonicalJob, job_id)
@@ -186,7 +186,7 @@ async def create_draft_answers(
     evaluation_id: UUID,
     payload: GenerateDraftAnswersRequest | None = None,
     async_mode: bool = Query(default=False),
-    user: User = Depends(require_scopes("evaluations:write")),
+    user: User = Depends(require_candidate_scopes("evaluations:write")),
     db: AsyncSession = Depends(get_db),
 ):
     ev = (

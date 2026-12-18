@@ -517,3 +517,24 @@ export interface AccessCodeDTO {
 export interface AccessCodeCreateResponseDTO extends AccessCodeDTO {
   plaintext_code: string;
 }
+
+
+export interface EmployerApplicantDTO {
+  application_id: string;
+  canonical_job_id: string;
+  job_title: string;
+  candidate_name: string;
+  stage: string;
+  applied_at: string | null;
+  first_response_at: string | null;
+  sla_hours_elapsed: number;
+  sla_at_risk: boolean;
+}
+
+export interface EmployerApplicantsResponseDTO {
+  total_applicants: number;
+  at_risk_count: number;
+  responded_count: number;
+  sla_committed_days: number;
+  items: EmployerApplicantDTO[];
+}

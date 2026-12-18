@@ -8,6 +8,9 @@ interface AuthCtx {
   loading: boolean;
   workspaceReadySplash: boolean;
   registrationMode: "invite_only" | "open";
+  adminViewMode: "candidate" | "employer";
+  setAdminViewMode: (m: "candidate" | "employer") => void;
+  workspaceRole: "candidate" | "employer";
   login: (email: string, password: string) => Promise<void>;
   codeLogin: (code: string) => Promise<void>;
   register: (
@@ -26,6 +29,9 @@ const AuthContext = createContext<AuthCtx>({
   loading: true,
   workspaceReadySplash: false,
   registrationMode: "open",
+  adminViewMode: "candidate",
+  setAdminViewMode: () => {},
+  workspaceRole: "candidate",
   login: async () => {},
   codeLogin: async () => {},
   register: async () => {},
@@ -36,6 +42,7 @@ const AuthContext = createContext<AuthCtx>({
 function clearSessionClientState() {
   try {
     sessionStorage.removeItem("hiredot_onboarding_skipped");
+    localStorage.removeItem("hiredot_admin_view_mode");
   } catch {
     // ignore storage failures
   }
@@ -53,6 +60,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [workspaceReadySplash, setWorkspaceReadySplash] = useState(false);
   const [registrationMode, setRegistrationMode] = useState<"invite_only" | "open">("open");
+  const [adminViewMode, setAdminViewModeState] = useState<"candidate" | "employer">(() => {
+    if (typeof window === "undefined") return "candidate";
+    return localStorage.getItem("hiredot_admin_view_mode") === "employer" ? "employer" : "candidate";
+  });
+  const setAdminViewMode = (mode: "candidate" | "employer") => {
+    setAdminViewModeState(mode);
+    try {
+      localStorage.setItem("hiredot_admin_view_mode", mode);
+    } catch {
+      // ignore
+    }
+  };
+  const workspaceRole: "candidate" | "employer" =
+    user?.role === "admin" ? adminViewMode : user?.role === "employer" ? "employer" : "candidate";
 
   const triggerReadySplash = () => {
     if (!shouldShowSplash()) return;
@@ -132,6 +153,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         workspaceReadySplash,
         registrationMode,
+        adminViewMode,
+        setAdminViewMode,
+        workspaceRole,
         login,
         codeLogin,
         register,

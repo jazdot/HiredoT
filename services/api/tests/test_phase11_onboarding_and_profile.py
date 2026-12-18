@@ -274,8 +274,29 @@ async def test_employer_onboarding_ssrf_and_runner_logs(client: AsyncClient) -> 
     assert emp["on_time_sla_badge"] is True
     assert emp["onboarding_completed"] is True
 
-    # Ops Runner Logs endpoint returns structured summary & log list
-    logs = await client.get("/api/v1/ops/runner-logs")
+    # Non-admin (employer) MUST be denied Ops Runner Logs (403); Admin succeeds (200)
+    denied_logs = await client.get("/api/v1/ops/runner-logs")
+    assert denied_logs.status_code == 403
+
+    r_adm = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "phase11-admin@example.com",
+            "password": "StrongPassword123!",
+            "full_name": "Ops Admin",
+            "role": "candidate",
+        },
+    )
+    assert r_adm.status_code == 201
+    adm_tok = r_adm.json()["access_token"]
+    engine = get_engine()
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE users SET role = 'admin' WHERE email = 'phase11-admin@example.com'"))
+
+    logs = await client.get(
+        "/api/v1/ops/runner-logs",
+        headers={"Authorization": f"Bearer {adm_tok}"},
+    )
     assert logs.status_code == 200
     payload = logs.json()
     assert payload["runner_status"] == "active"

@@ -1,50 +1,236 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
+import gsap from "gsap";
 import { useTheme } from "../context/ThemeContext";
-import { cn } from "./ui";
+
+export interface HiredoTLogoProps {
+  variant?: "mark" | "horizontal" | "stacked";
+  className?: string;
+  animation?: "none" | "loading" | "login" | "landing";
+  triggerSpin?: number;
+  isSubmitting?: boolean;
+}
+
+function prefersStaticLogo(): boolean {
+  if (import.meta.env.MODE === "test") return true;
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+    return true;
+  }
+  return false;
+}
 
 export function HiredoTLogo({
   variant = "horizontal",
-  className,
-}: {
-  variant?: "stacked" | "horizontal" | "mark";
-  className?: string;
-}) {
+  className = "",
+  animation = "none",
+  triggerSpin = 0,
+  isSubmitting = false,
+}: HiredoTLogoProps) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
-  const ink = isDark ? "#F4F1EA" : "#18181B";
-  const dial = isDark ? "#18181B" : "#F4F1EA";
-  const stone = isDark ? "#9A948C" : "#857F77";
-  const gold = isDark ? "#D4A853" : "#B8892D";
+  const inkPrimary = isDark ? "#F4F1EA" : "#18181B";
+  const dialFill = isDark ? "#18181B" : "#F4F1EA";
+  const inkMuted = isDark ? "#9A948C" : "#857F77";
+  const accentGold = isDark ? "#D4A853" : "#B8892D";
+
+  const rootRef = useRef<SVGSVGElement | null>(null);
+  const briefcaseRef = useRef<SVGGElement | null>(null);
+  const dialRef = useRef<SVGCircleElement | null>(null);
+  const minuteHandRef = useRef<SVGLineElement | null>(null);
+  const hourHandRef = useRef<SVGLineElement | null>(null);
+  const pinionRef = useRef<SVGCircleElement | null>(null);
+  const wordmarkRef = useRef<SVGGElement | null>(null);
+  const lastSpinRef = useRef<number>(triggerSpin);
+
+  useEffect(() => {
+    if (prefersStaticLogo() || !rootRef.current) return;
+    const mode = isSubmitting ? "loading" : animation;
+    if (mode === "none") return;
+
+    const ctx = gsap.context(() => {
+      if (mode === "loading") {
+        if (minuteHandRef.current) {
+          gsap.to(minuteHandRef.current, {
+            rotation: "+=360",
+            svgOrigin: "50 56",
+            duration: 1.4,
+            ease: "power2.inOut",
+            repeat: -1,
+          });
+        }
+        if (hourHandRef.current) {
+          gsap.to(hourHandRef.current, {
+            rotation: "+=30",
+            svgOrigin: "50 56",
+            duration: 16.8,
+            ease: "none",
+            repeat: -1,
+          });
+        }
+        if (pinionRef.current) {
+          gsap.to(pinionRef.current, {
+            scale: 1.14,
+            svgOrigin: "50 56",
+            duration: 0.7,
+            yoyo: true,
+            repeat: -1,
+            ease: "sine.inOut",
+          });
+        }
+      } else if (mode === "login") {
+        if (briefcaseRef.current) {
+          gsap.fromTo(
+            briefcaseRef.current,
+            { y: 6, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.45, ease: "power2.out" }
+          );
+        }
+        if (minuteHandRef.current) {
+          gsap.fromTo(
+            minuteHandRef.current,
+            { rotation: -360, svgOrigin: "50 56" },
+            { rotation: 0, svgOrigin: "50 56", duration: 0.85, ease: "back.out(1.7)" }
+          );
+        }
+        if (hourHandRef.current) {
+          gsap.fromTo(
+            hourHandRef.current,
+            { rotation: -120, svgOrigin: "50 56" },
+            { rotation: 0, svgOrigin: "50 56", duration: 0.85, ease: "back.out(1.7)" }
+          );
+        }
+      } else if (mode === "landing") {
+        if (briefcaseRef.current) {
+          gsap.fromTo(
+            briefcaseRef.current,
+            { scale: 0.92, svgOrigin: "50 56" },
+            { scale: 1, svgOrigin: "50 56", duration: 0.42, ease: "back.out(1.5)" }
+          );
+        }
+        if (dialRef.current) {
+          gsap.fromTo(
+            dialRef.current,
+            { scale: 0.75, svgOrigin: "50 56" },
+            { scale: 1, svgOrigin: "50 56", duration: 0.35, ease: "power2.out" }
+          );
+        }
+        if (minuteHandRef.current) {
+          gsap.fromTo(
+            minuteHandRef.current,
+            { rotation: -720, svgOrigin: "50 56" },
+            { rotation: 0, svgOrigin: "50 56", duration: 0.65, ease: "expo.out" }
+          );
+        }
+        if (hourHandRef.current) {
+          gsap.fromTo(
+            hourHandRef.current,
+            { rotation: -60, svgOrigin: "50 56" },
+            { rotation: 0, svgOrigin: "50 56", duration: 0.65, ease: "expo.out" }
+          );
+        }
+        if (pinionRef.current) {
+          gsap.fromTo(
+            pinionRef.current,
+            { scale: 1.25, svgOrigin: "50 56" },
+            { scale: 1, svgOrigin: "50 56", duration: 0.45, delay: 0.2, ease: "power2.out" }
+          );
+        }
+        if (wordmarkRef.current) {
+          gsap.fromTo(
+            wordmarkRef.current,
+            { x: -8, opacity: 0 },
+            { x: 0, opacity: 1, duration: 0.45, delay: 0.12, ease: "power2.out" }
+          );
+        }
+      }
+    }, rootRef);
+
+    return () => ctx.revert();
+  }, [animation, isSubmitting]);
+
+  useEffect(() => {
+    if (triggerSpin === lastSpinRef.current) return;
+    lastSpinRef.current = triggerSpin;
+    if (prefersStaticLogo() || !rootRef.current || isSubmitting) return;
+    if (animation !== "login") return;
+
+    const ctx = gsap.context(() => {
+      if (minuteHandRef.current) {
+        gsap.to(minuteHandRef.current, {
+          rotation: "+=360",
+          svgOrigin: "50 56",
+          duration: 0.65,
+          ease: "back.out(1.4)",
+        });
+      }
+      if (hourHandRef.current) {
+        const tl = gsap.timeline();
+        tl.to(hourHandRef.current, {
+          rotation: 30,
+          svgOrigin: "50 56",
+          duration: 0.25,
+          ease: "power2.out",
+        }).to(hourHandRef.current, {
+          rotation: 0,
+          svgOrigin: "50 56",
+          duration: 0.4,
+          ease: "back.out(1.7)",
+        });
+      }
+    }, rootRef);
+
+    return () => ctx.revert();
+  }, [triggerSpin, animation, isSubmitting]);
+
+  const chronoInner = (
+    <g ref={briefcaseRef}>
+      <path
+        d="M 38 28 V 21 Q 38 15 44 15 H 56 Q 62 15 62 21 V 28"
+        fill="none"
+        stroke={inkPrimary}
+        strokeWidth="6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <rect x="12" y="28" width="76" height="56" rx="15" fill={inkPrimary} />
+      <circle ref={dialRef} cx="50" cy="56" r="19.5" fill={dialFill} />
+      <line
+        ref={minuteHandRef}
+        data-hand="minute"
+        x1="50"
+        y1="56"
+        x2="50"
+        y2="43.5"
+        stroke={inkPrimary}
+        strokeWidth="5.0"
+        strokeLinecap="round"
+      />
+      <line
+        ref={hourHandRef}
+        data-hand="hour"
+        x1="50"
+        y1="56"
+        x2="58.833"
+        y2="61.1"
+        stroke={inkPrimary}
+        strokeWidth="5.4"
+        strokeLinecap="round"
+      />
+      <circle ref={pinionRef} cx="50" cy="56" r="5.2" fill={accentGold} />
+    </g>
+  );
 
   if (variant === "mark") {
     return (
       <svg
-        xmlns="http://www.w3.org/2000/svg"
+        ref={rootRef}
         viewBox="0 0 100 100"
         role="img"
         aria-label="HiredoT"
         data-testid="hiredot-logo-mark"
-        className={cn("shrink-0", className)}
+        className={className}
       >
-        <path
-          d="M 36.5 29 V 21.5 C 36.5 17.5 39.5 15 43.5 15 H 56.5 C 60.5 15 63.5 17.5 63.5 21.5 V 29"
-          fill="none"
-          stroke={ink}
-          strokeWidth="7.6"
-          strokeLinecap="round"
-        />
-        <rect x="12" y="28" width="76" height="56" rx="15" fill={ink} />
-        <circle cx="50" cy="56" r="19.5" fill={dial} />
-        <path
-          d="M 50 43.5 V 56 L 58.833 61.100"
-          fill="none"
-          stroke={ink}
-          strokeWidth="5.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="50" cy="56" r="5.2" fill={gold} />
+        {chronoInner}
       </svg>
     );
   }
@@ -52,118 +238,90 @@ export function HiredoTLogo({
   if (variant === "stacked") {
     return (
       <svg
-        xmlns="http://www.w3.org/2000/svg"
+        ref={rootRef}
         viewBox="0 0 270 224"
         role="img"
         aria-label="HiredoT — Hired On Time"
         data-testid="hiredot-logo-stacked"
-        className={cn("shrink-0", className)}
+        className={className}
       >
-        <g transform="translate(76, 14) scale(1.18)">
-          <path
-            d="M 36.5 29 V 21.5 C 36.5 17.5 39.5 15 43.5 15 H 56.5 C 60.5 15 63.5 17.5 63.5 21.5 V 29"
-            fill="none"
-            stroke={ink}
-            strokeWidth="7.6"
-            strokeLinecap="round"
-          />
-          <rect x="12" y="28" width="76" height="56" rx="15" fill={ink} />
-          <circle cx="50" cy="56" r="19.5" fill={dial} />
-          <path
-            d="M 50 43.5 V 56 L 58.833 61.100"
-            fill="none"
-            stroke={ink}
-            strokeWidth="5.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle cx="50" cy="56" r="5.2" fill={gold} />
+        <svg x="76" y="14" width="118" height="118" viewBox="0 0 100 100">
+          {chronoInner}
+        </svg>
+        <g ref={wordmarkRef}>
+          <text
+            x="135"
+            y="174"
+            fill={inkPrimary}
+            textAnchor="middle"
+            fontFamily="'Plus Jakarta Sans', 'Inter', system-ui, sans-serif"
+            fontSize="42"
+            fontWeight="800"
+            letterSpacing="-1.2"
+          >
+            <tspan fill={inkPrimary}>Hire</tspan>
+            <tspan fill={inkMuted}>do</tspan>
+            <tspan fill={accentGold}>T</tspan>
+          </text>
+          <text
+            x="135"
+            y="200"
+            fill={inkPrimary}
+            textAnchor="middle"
+            fontFamily="'JetBrains Mono', monospace"
+            fontSize="12.5"
+            fontWeight="600"
+            letterSpacing="3.2"
+          >
+            <tspan fill={inkPrimary}>HIRED </tspan>
+            <tspan fill={inkMuted}>ON </tspan>
+            <tspan fill={accentGold}>TIME</tspan>
+          </text>
         </g>
-        <text
-          x="135"
-          y="178"
-          textAnchor="middle"
-          fontFamily="'Plus Jakarta Sans', 'Inter', Arial, sans-serif"
-          fontSize="44"
-          fontWeight="700"
-          letterSpacing="-1.41"
-          fill={ink}
-        >
-          Hire<tspan fill={stone}>do</tspan>
-          <tspan fill={gold}>T</tspan>
-        </text>
-        <text
-          x="135"
-          y="195.6"
-          textAnchor="middle"
-          fontFamily="'Plus Jakarta Sans', 'Inter', Arial, sans-serif"
-          fontSize="11"
-          fontWeight="700"
-          letterSpacing="6.38"
-          fill={ink}
-        >
-          HIRED{" "}
-          <tspan fill={stone}>ON</tspan>{" "}
-          <tspan fill={gold}>TIME</tspan>
-        </text>
       </svg>
     );
   }
 
   return (
     <svg
-      xmlns="http://www.w3.org/2000/svg"
+      ref={rootRef}
       viewBox="0 0 380 124"
       role="img"
       aria-label="HiredoT — Hired On Time"
       data-testid="hiredot-logo-horizontal"
-      className={cn("shrink-0", className)}
+      className={className}
     >
-      <g transform="translate(14, 15) scale(0.92)">
-        <path
-          d="M 36.5 29 V 21.5 C 36.5 17.5 39.5 15 43.5 15 H 56.5 C 60.5 15 63.5 17.5 63.5 21.5 V 29"
-          fill="none"
-          stroke={ink}
-          strokeWidth="7.6"
-          strokeLinecap="round"
-        />
-        <rect x="12" y="28" width="76" height="56" rx="15" fill={ink} />
-        <circle cx="50" cy="56" r="19.5" fill={dial} />
-        <path
-          d="M 50 43.5 V 56 L 58.833 61.100"
-          fill="none"
-          stroke={ink}
-          strokeWidth="5.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="50" cy="56" r="5.2" fill={gold} />
+      <svg x="14" y="16" width="92" height="92" viewBox="0 0 100 100">
+        {chronoInner}
+      </svg>
+      <g ref={wordmarkRef}>
+        <text
+          x="120"
+          y="65"
+          fill={inkPrimary}
+          fontFamily="'Plus Jakarta Sans', 'Inter', system-ui, sans-serif"
+          fontSize="44"
+          fontWeight="800"
+          letterSpacing="-1.2"
+        >
+          <tspan fill={inkPrimary}>Hire</tspan>
+          <tspan fill={inkMuted}>do</tspan>
+          <tspan fill={accentGold}>T</tspan>
+        </text>
+        <text
+          x="122"
+          y="91"
+          fill={inkPrimary}
+          fontFamily="'JetBrains Mono', monospace"
+          fontSize="13.5"
+          fontWeight="600"
+          letterSpacing="3.4"
+        >
+          <tspan fill={inkPrimary}>HIRED </tspan>
+          <tspan fill={inkMuted}>ON </tspan>
+          <tspan fill={accentGold}>TIME</tspan>
+        </text>
       </g>
-      <text
-        x="122"
-        y="70"
-        fontFamily="'Plus Jakarta Sans', 'Inter', Arial, sans-serif"
-        fontSize="52"
-        fontWeight="700"
-        letterSpacing="-1.66"
-        fill={ink}
-      >
-        Hire<tspan fill={stone}>do</tspan>
-        <tspan fill={gold}>T</tspan>
-      </text>
-      <text
-        x="125"
-        y="90.8"
-        fontFamily="'Plus Jakarta Sans', 'Inter', Arial, sans-serif"
-        fontSize="13"
-        fontWeight="700"
-        letterSpacing="7.54"
-        fill={ink}
-      >
-        HIRED{" "}
-        <tspan fill={stone}>ON</tspan>{" "}
-        <tspan fill={gold}>TIME</tspan>
-      </text>
     </svg>
   );
 }

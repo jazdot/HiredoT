@@ -4,6 +4,7 @@ import os
 os.environ.setdefault("ALLOW_PUBLIC_REGISTRATION", "true")
 os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("LAB_LLM_ALLOWED_EMAILS", "")
+os.environ.setdefault("ADMIN_EMAILS", "")
 
 import pytest
 from httpx import ASGITransport, AsyncClient

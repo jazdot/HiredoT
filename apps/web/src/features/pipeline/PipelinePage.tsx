@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, ExternalLink, KanbanSquare, List, MessageSquare, RotateCcw, X } from "lucide-react";
 import { api } from "../../api/client";
+import { HorizontalScrollStrip } from "../../components/HorizontalScrollStrip";
 import { JitSetupBanner } from "../../components/JitSetupBanner";
 import type { ApplicationDTO, ApplicationStage } from "../../api/types";
 import {
@@ -72,11 +73,11 @@ export function PipelinePage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-inkPrimary">Application Pipeline</h1>
-          <p className="text-xs text-inkSecondary">
-            Human-in-the-loop Kanban & stage audit trail with follow-up cadence.
-          </p>
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-xl font-bold text-inkPrimary">Pipeline</h1>
+          <span className="px-2 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
+            {apps.length}
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -116,7 +117,7 @@ export function PipelinePage() {
           description="Save a role from the Live Feed or click + Add Job URL to start tracking your applications."
         />
       ) : view === "kanban" ? (
-        <div className="flex gap-3 overflow-x-auto pb-4">
+        <HorizontalScrollStrip edgeFromClassName="from-canvas" innerClassName="flex gap-3 pb-2">
           {STAGES.map((st) => {
             const colApps = apps.filter((a) => a.stage === st.id);
             return (
@@ -200,9 +201,10 @@ export function PipelinePage() {
               </div>
             );
           })}
-        </div>
+        </HorizontalScrollStrip>
       ) : (
-        <Card className="overflow-x-auto">
+        <Card className="overflow-hidden">
+          <HorizontalScrollStrip edgeFromClassName="from-surface" innerClassName="w-full">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-borderSubtle bg-subtle/50 text-inkSecondary">
               <tr>
@@ -266,6 +268,7 @@ export function PipelinePage() {
               ))}
             </tbody>
           </table>
+          </HorizontalScrollStrip>
         </Card>
       )}
 

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.llm_router import generate_embedding
 from app.ai.pipeline import _profile_to_text
 from app.core.database import get_db
-from app.core.security import require_scopes
+from app.core.security import require_scopes, require_candidate_scopes
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.models.auth import User
 from app.models.profile import CandidateProfile, StarStory
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api/v1/profile", tags=["profile"])
 
 @router.get("", response_model=ProfileOut)
 async def get_profile(
-    user: User = Depends(require_scopes("profile:read")),
+    user: User = Depends(require_candidate_scopes("profile:read")),
     db: AsyncSession = Depends(get_db),
 ) -> ProfileOut:
     profile = (
@@ -48,7 +48,7 @@ async def get_profile(
 @router.put("", response_model=ProfileOut)
 async def update_profile(
     payload: ProfileUpdateRequest,
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ) -> ProfileOut:
     profile = (
@@ -85,7 +85,7 @@ async def update_profile(
 
 @router.get("/star-stories", response_model=list[StarStoryOut])
 async def list_star_stories(
-    user: User = Depends(require_scopes("profile:read")),
+    user: User = Depends(require_candidate_scopes("profile:read")),
     db: AsyncSession = Depends(get_db),
 ) -> list[StarStoryOut]:
     rows = (
@@ -101,7 +101,7 @@ async def list_star_stories(
 @router.post("/star-stories", response_model=StarStoryOut, status_code=status.HTTP_201_CREATED)
 async def create_star_story(
     payload: StarStoryCreate,
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ) -> StarStoryOut:
     profile = (
@@ -144,7 +144,7 @@ async def create_star_story(
 async def update_star_story(
     story_id: UUID,
     payload: StarStoryUpdate,
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ) -> StarStoryOut:
     story = (
@@ -166,7 +166,7 @@ async def update_star_story(
 @router.post("/star-stories/{story_id}/verify")
 async def verify_star_story(
     story_id: UUID,
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     story = (
@@ -204,7 +204,7 @@ async def verify_star_story(
 @router.delete("/star-stories/{story_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_star_story(
     story_id: UUID,
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     story = (
@@ -220,7 +220,7 @@ async def delete_star_story(
 
 @router.get("/autofill-bundle")
 async def get_autofill_bundle(
-    user: User = Depends(require_scopes("profile:read")),
+    user: User = Depends(require_candidate_scopes("profile:read")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return unified autofill bundle combining MasterProfile, contact links, notice period & STAR proofs."""

@@ -8,6 +8,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  PillTrack,
   SkeletonList,
   TrustPill,
 } from "../../components/ui";
@@ -98,12 +99,7 @@ export function CrmPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-inkPrimary">Career CRM &amp; Company Dossiers</h1>
-          <p className="text-xs text-inkSecondary">
-            Evidence-backed company responsiveness, watchlists, recruiter contacts, interviews, and daily tasks.
-          </p>
-        </div>
+        <h1 className="text-xl font-bold text-inkPrimary">CRM</h1>
 
         <div className="flex flex-wrap items-center gap-3 self-start">
           {tab === "companies" && (
@@ -116,25 +112,17 @@ export function CrmPage() {
               Use Deep 32B Model
             </label>
           )}
-          <div className="inline-flex rounded-md border border-borderSubtle bg-surface p-0.5">
-          {[
-            { id: "companies", label: "Companies" },
-            { id: "contacts", label: "Contacts" },
-            { id: "interviews", label: "Interviews" },
-            { id: "tasks", label: "Tasks" },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded ${
-                tab === t.id ? "bg-subtle text-inkPrimary font-semibold" : "text-inkSecondary"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-          </div>
+          <PillTrack
+            size="sm"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: "companies", label: "Companies" },
+              { id: "contacts", label: "Contacts" },
+              { id: "interviews", label: "Interviews" },
+              { id: "tasks", label: "Tasks" },
+            ]}
+          />
         </div>
       </div>
 

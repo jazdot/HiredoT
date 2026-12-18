@@ -187,8 +187,13 @@ async def get_current_user(ctx: AuthContext = Depends(get_auth_context)) -> User
     return ctx.user
 
 
-def require_scopes(*required_scopes: str) -> Callable:
+def require_scopes(*required_scopes: str, allowed_roles: tuple[str, ...] | None = None) -> Callable:
     async def _dep(ctx: AuthContext = Depends(get_auth_context)) -> User:
+        if allowed_roles is not None and ctx.user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient role permissions",
+            )
         if ctx.auth_method != "api_key" or "*" in ctx.scopes:
             return ctx.user
         missing = [s for s in required_scopes if s not in ctx.scopes]
@@ -212,3 +217,16 @@ def require_roles(*allowed_roles: str) -> Callable:
         return user
 
     return _dep
+
+
+require_admin = require_roles("admin")
+require_candidate_or_admin = require_roles("candidate", "guest", "admin")
+require_employer_or_admin = require_roles("employer", "admin")
+
+
+def require_candidate_scopes(*required_scopes: str) -> Callable:
+    return require_scopes(*required_scopes, allowed_roles=("candidate", "guest", "admin"))
+
+
+def require_employer_scopes(*required_scopes: str) -> Callable:
+    return require_scopes(*required_scopes, allowed_roles=("employer", "admin"))

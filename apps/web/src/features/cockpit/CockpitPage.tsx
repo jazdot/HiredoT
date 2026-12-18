@@ -39,10 +39,10 @@ function formatAgeClock(isoString?: string | null): string {
 }
 
 export function CockpitPage() {
-  const { user } = useAuth();
+  const { user, workspaceRole } = useAuth();
   const navigate = useNavigate();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const isEmployer = user?.role === "employer";
+  const isEmployer = workspaceRole === "employer";
 
   const { data: state, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["onboarding-state"],
@@ -88,6 +88,7 @@ export function CockpitPage() {
   const { data: notifications = [] } = useQuery({
     queryKey: ["notifications"],
     queryFn: api.listNotifications,
+    enabled: !isEmployer,
   });
 
   const { data: employerJobs = [] } = useQuery({
@@ -303,12 +304,7 @@ export function CockpitPage() {
   return (
     <div ref={rootRef} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-inkPrimary">Executive Cockpit</h1>
-          <p className="text-xs text-inkSecondary">
-            First-mover market pulse, readiness calibration, and direct execution telemetry.
-          </p>
-        </div>
+        <h1 className="text-xl font-bold text-inkPrimary">Cockpit</h1>
         {state && !state.onboarding_completed && (
           <Button size="sm" variant="gold" pill onClick={() => navigate("/onboarding")}>
             <Compass className="w-3.5 h-3.5" />
@@ -325,7 +321,7 @@ export function CockpitPage() {
         <div className="space-y-1.5 min-w-0">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#7A5714] dark:text-gold font-semibold">
             <Sparkles className="w-3.5 h-3.5" />
-            MARKET PULSE · {freshCount} FRESH &lt;2H
+            FEED · {freshCount} FRESH &lt;2H
           </span>
           <h2 className="text-lg sm:text-xl font-bold text-inkPrimary truncate">
             {heroJob ? `Best Fit Now: ${cleanJobTitle(heroJob.title)}` : "Ready for Live Discovery"}
@@ -400,7 +396,7 @@ export function CockpitPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-mono uppercase tracking-wider text-statusLive font-semibold">
-                  LIVE BRIEFING · SCANNER ACTIVE
+                  LIVE BRIEFING
                 </p>
                 <p className="text-sm font-semibold text-inkPrimary mt-1 font-mono tabular-nums">
                   {liveCount} verified roles · 0 ghost flags · {apps.length} active pipeline

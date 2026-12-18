@@ -138,18 +138,8 @@ export function OpsPage({ defaultTab = "logs" }: { defaultTab?: OpsTab }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-inkPrimary">Ops Command Center</h1>
-          <p className="text-xs text-inkSecondary">
-            Scanner telemetry, profile calibration hub, BYOK routing &amp; access directory.
-          </p>
-        </div>
-        {/* Scroll container with subtle edge fade */}
-        <div className="relative max-w-full">
-          <div className="overflow-x-auto pb-1 pr-4">
-            <PillTrack items={tabItems} value={activeTab} onChange={setTab} size="sm" />
-          </div>
-        </div>
+        <h1 className="text-xl font-bold text-inkPrimary">Ops</h1>
+        <PillTrack items={tabItems} value={activeTab} onChange={setTab} size="sm" />
       </div>
 
       {activeTab === "crm" && <CrmPage />}

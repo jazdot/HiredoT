@@ -76,7 +76,7 @@ test.describe("PWA, Security Headers & Layout Integrity Audit", () => {
     await expect(page.getByPlaceholder(/Jump to workspace/i)).toBeVisible();
     await page.keyboard.press("Escape");
 
-    await page.goto("/ops?tab=analytics");
+    await page.goto("/analytics");
     await expect(page.getByText("Recent AI Usage Ledger")).toBeVisible();
 
     expect(consoleErrors, `Console errors: ${JSON.stringify(consoleErrors)}`).toEqual([]);

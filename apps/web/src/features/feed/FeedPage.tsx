@@ -11,6 +11,7 @@ import {
   EmptyState,
   ErrorState,
   OptimisticIndicator,
+  PillTrack,
   SkeletonList,
   TrustPill,
 } from "../../components/ui";
@@ -102,13 +103,32 @@ export function FeedPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-inkPrimary">Live Job Discovery</h1>
-          <p className="text-xs text-inkSecondary">
-            Deduplicated direct-ATS and global board index with evidence-backed trust signals.
-          </p>
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-xl font-bold text-inkPrimary">Feed</h1>
+          <span className="px-2 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
+            {data?.total ?? 0}
+          </span>
         </div>
-        <OptimisticIndicator active={isFetching && !isLoading} label="Syncing feed..." />
+        <div className="flex flex-wrap items-center gap-2">
+          <PillTrack
+            size="sm"
+            value={trackParam || "all"}
+            onChange={(next) => {
+              const sp = new URLSearchParams(searchParams);
+              if (next === "all") sp.delete("track");
+              else sp.set("track", next);
+              setSearchParams(sp);
+            }}
+            items={[
+              { id: "all", label: "All" },
+              { id: "fresh_2h", label: "Fresh <2h" },
+              { id: "ats_direct", label: "Direct ATS" },
+              { id: "watchlist", label: "Watchlist" },
+              { id: "strong_fit", label: "4.0+ Fit" },
+            ]}
+          />
+          <OptimisticIndicator active={isFetching && !isLoading} label="Syncing..." />
+        </div>
       </div>
 
       <JitSetupBanner moduleId="feed_comp" />

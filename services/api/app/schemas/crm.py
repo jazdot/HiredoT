@@ -250,3 +250,27 @@ class EmployerDirectJobRequest(BaseModel):
     salary_max: int | None = None
     salary_currency: str | None = "USD"
     description_raw: str = Field(min_length=20)
+
+
+class EmployerApplicantOut(BaseModel):
+    application_id: UUID
+    canonical_job_id: UUID
+    job_title: str
+    candidate_name: str
+    stage: str
+    applied_at: datetime | None
+    first_response_at: datetime | None
+    sla_hours_elapsed: float
+    sla_at_risk: bool
+
+
+class EmployerApplicantsResponse(BaseModel):
+    total_applicants: int
+    at_risk_count: int
+    responded_count: int
+    sla_committed_days: int
+    items: list[EmployerApplicantOut]
+
+
+class EmployerApplicantStageUpdateRequest(BaseModel):
+    stage: Literal["applied", "assessment", "interview", "offer", "rejected"]

@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_candidate_or_admin
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company, CompanyWatchlist
 from app.models.pipeline import Application, Contact, Interview, Notification, Task
@@ -57,7 +57,7 @@ def _public_company_summary(comp: Company) -> dict:
 async def list_companies(
     q: str | None = None,
     watchlisted_only: bool = False,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     watch_ids = set(
@@ -86,7 +86,7 @@ async def list_companies(
 @router.get("/companies/{company_id}")
 async def get_company_dossier(
     company_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     comp = await db.get(Company, company_id)
@@ -139,7 +139,7 @@ async def get_company_dossier(
 @router.post("/companies/{company_id}/watchlist")
 async def toggle_watchlist(
     company_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     comp = await db.get(Company, company_id)
@@ -169,7 +169,7 @@ async def toggle_watchlist(
 @router.get("/contacts", response_model=list[ContactOut])
 async def list_contacts(
     company_id: UUID | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[ContactOut]:
     stmt = select(Contact).where(Contact.user_id == user.id)
@@ -182,7 +182,7 @@ async def list_contacts(
 @router.post("/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
 async def create_contact(
     payload: ContactCreateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ContactOut:
     c = Contact(user_id=user.id, **payload.model_dump())
@@ -196,7 +196,7 @@ async def create_contact(
 async def update_contact(
     contact_id: UUID,
     payload: ContactUpdateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ContactOut:
     c = (
@@ -216,7 +216,7 @@ async def update_contact(
 @router.delete("/contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_contact(
     contact_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     c = (
@@ -234,7 +234,7 @@ async def delete_contact(
 @router.get("/interviews", response_model=list[InterviewOut])
 async def list_interviews(
     application_id: UUID | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[InterviewOut]:
     stmt = select(Interview).where(Interview.user_id == user.id)
@@ -247,7 +247,7 @@ async def list_interviews(
 @router.post("/interviews", response_model=InterviewOut, status_code=status.HTTP_201_CREATED)
 async def create_interview(
     payload: InterviewCreateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> InterviewOut:
     app_rec = (
@@ -270,7 +270,7 @@ async def create_interview(
 async def update_interview(
     interview_id: UUID,
     payload: InterviewUpdateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> InterviewOut:
     iv = (
@@ -290,7 +290,7 @@ async def update_interview(
 @router.delete("/interviews/{interview_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_interview(
     interview_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     iv = (
@@ -308,7 +308,7 @@ async def delete_interview(
 @router.get("/tasks", response_model=list[TaskOut])
 async def list_tasks(
     pending_only: bool = False,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[TaskOut]:
     stmt = select(Task).where(Task.user_id == user.id)
@@ -321,7 +321,7 @@ async def list_tasks(
 @router.post("/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 async def create_task(
     payload: TaskCreateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     t = Task(user_id=user.id, **payload.model_dump())
@@ -335,7 +335,7 @@ async def create_task(
 async def update_task(
     task_id: UUID,
     payload: TaskUpdateRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     t = (
@@ -359,7 +359,7 @@ async def update_task(
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_task(
     task_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     t = (
@@ -376,7 +376,7 @@ async def delete_task(
 async def list_notifications(
     unread_only: bool = False,
     limit: int = Query(default=30, ge=1, le=100),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[NotificationOut]:
     stmt = select(Notification).where(Notification.user_id == user.id)
@@ -391,7 +391,7 @@ async def list_notifications(
 @router.post("/notifications/{notification_id}/read")
 async def mark_notification_read(
     notification_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     n = (

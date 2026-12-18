@@ -15,6 +15,8 @@ import type {
   CanonicalJobDTO,
   CompanySummaryDTO,
   ContactDTO,
+  EmployerApplicantDTO,
+  EmployerApplicantsResponseDTO,
   EmployerOnboardingPatchDTO,
   EmployerOnboardingResponseDTO,
   InboundEmailLogDTO,
@@ -438,6 +440,12 @@ export const api = {
   listEmployerJobs: () => rawRequest<CanonicalJobDTO[]>("/api/v1/employer/jobs"),
   syncEmployerAts: (careersUrl: string) =>
     rawRequest<{ provider: string | null; imported: number; error: string | null }>(`/api/v1/employer/ats-sync?careers_url=${encodeURIComponent(careersUrl)}`, { method: "POST" }),
+  listEmployerApplicants: () => rawRequest<EmployerApplicantsResponseDTO>("/api/v1/employer/applicants"),
+  updateEmployerApplicantStage: (applicationId: string, stage: "applied" | "assessment" | "interview" | "offer" | "rejected") =>
+    rawRequest<EmployerApplicantDTO>(`/api/v1/employer/applicants/${applicationId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ stage }),
+    }),
 
   // Export/Import
   importZip: (file: File) => {

@@ -19,7 +19,7 @@ function makeMockOnboardingState(overrides: Partial<OnboardingStateDTO> = {}): O
     completed_jit_modules: [],
     readiness_score: 33,
     readiness_items: [
-      { id: "core_profile", label: "Core Profile & Domain", completed: true, target_route: "/ops?tab=profile", jit_module: null },
+      { id: "core_profile", label: "Core Profile & Domain", completed: true, target_route: "/settings?tab=profile", jit_module: null },
       { id: "feed_comp", label: "Compensation & Notice Floor", completed: false, target_route: "/feed", jit_module: "feed_comp" },
     ],
     recommended_companies: [
@@ -348,11 +348,38 @@ describe("HiredoT Web App (Phase 12)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Executive Cockpit" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Cockpit" })).toBeInTheDocument();
     });
     expect(screen.getByText("FIRST-MOVER WINDOW")).toBeInTheDocument();
     expect(screen.getByText("Weekly Hiring Cadence")).toBeInTheDocument();
     expect(screen.getByText(/On-Time Momentum & Readiness/i)).toBeInTheDocument();
     expect(screen.getByLabelText("33% complete")).toBeInTheDocument();
+  });
+});
+
+import { HiredoTLogo } from "./components/HiredoTLogo";
+import { HorizontalScrollStrip } from "./components/HorizontalScrollStrip";
+
+describe("Phase 13 Chrono Logo, HorizontalScrollStrip & Role Segregation", () => {
+  it("renders independent minute and hour clock hand elements inside HiredoTLogo", () => {
+    const { container } = render(<HiredoTLogo variant="horizontal" animation="login" />);
+    const min = container.querySelector('[data-hand="minute"]');
+    const hr = container.querySelector('[data-hand="hour"]');
+    expect(min).not.toBeNull();
+    expect(hr).not.toBeNull();
+    expect(min?.getAttribute("x1")).toBe("50");
+    expect(min?.getAttribute("y1")).toBe("56");
+    expect(hr?.getAttribute("x1")).toBe("50");
+    expect(hr?.getAttribute("y1")).toBe("56");
+  });
+
+  it("renders HorizontalScrollStrip with hidden native scrollbar class", () => {
+    const { container } = render(
+      <HorizontalScrollStrip>
+        <span>Tab A</span>
+        <span>Tab B</span>
+      </HorizontalScrollStrip>
+    );
+    expect(container.querySelector(".no-scrollbar")).not.toBeNull();
   });
 });

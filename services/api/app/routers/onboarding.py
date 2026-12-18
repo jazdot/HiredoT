@@ -18,7 +18,7 @@ from app.ai.llm_router import generate_embedding
 from app.ai.pipeline import _profile_to_text
 from app.core.database import get_db
 from app.core.ssrf import validate_public_http_url
-from app.core.security import get_current_user, require_scopes
+from app.core.security import get_current_user, require_scopes, require_candidate_scopes, require_employer_or_admin
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company, CompanyWatchlist
@@ -255,7 +255,7 @@ class EmployerOnboardingPatch(BaseModel):
 @router.post("/parse-resume")
 async def parse_resume_upload(
     file: UploadFile = File(...),
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
 ) -> dict[str, Any]:
     filename = (file.filename or "").lower()
     raw = await file.read(MAX_RESUME_BYTES + 1)
@@ -428,7 +428,7 @@ async def switch_onboarding_role(
 @router.patch("/candidate")
 async def update_candidate_onboarding(
     payload: CandidateOnboardingPatch,
-    user: User = Depends(require_scopes("profile:write")),
+    user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
@@ -543,7 +543,7 @@ async def update_candidate_onboarding(
 @router.patch("/employer")
 async def update_employer_onboarding(
     payload: EmployerOnboardingPatch,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_employer_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     if user.role not in ("employer", "admin"):

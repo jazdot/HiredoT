@@ -239,9 +239,9 @@ export function OnboardingFlow({
   });
 
   const handleLaunchNavigate = async (route: string) => {
+    navigate(route);
     onLaunch?.();
     await qc.invalidateQueries({ queryKey: ["onboarding-state"] });
-    navigate(route);
   };
 
   const handleSkip = () => {
@@ -962,10 +962,10 @@ export function OnboardingFlow({
                       : "Ready for direct verified role publishing."}
                   </p>
                   <div className="flex justify-center gap-2">
-                    <Button pill onClick={() => handleLaunchNavigate("/cockpit")}>
+                    <Button pill onClick={() => handleLaunchNavigate("/employer/cockpit")}>
                       Open Employer Cockpit
                     </Button>
-                    <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/employer")}>
+                    <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/employer/roles")}>
                       Manage Roles
                     </Button>
                   </div>

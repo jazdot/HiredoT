@@ -123,14 +123,14 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
 
     // Verify Bento Cockpit tiles at 1440px
     await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(page.getByRole("heading", { name: "Executive Cockpit" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Cockpit" })).toBeVisible();
     await expect(page.getByText("FIRST-MOVER WINDOW")).toBeVisible();
     await expect(page.getByText("Weekly Hiring Cadence")).toBeVisible();
 
     // Verify above-the-fold Feed on 390x844 Mobile with uncompleted JIT banner
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: "Feed" }).click();
-    await expect(page.getByRole("heading", { name: "Live Job Discovery" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Feed" })).toBeVisible();
 
     const jitBanner = page.getByTestId("jit-banner-feed_comp");
     await expect(jitBanner).toBeVisible();
@@ -150,7 +150,7 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     await expect(jitBanner).toBeHidden();
 
     // Audit all 3 viewports x Light & Dark across primary routes
-    const routes = ["/cockpit", "/feed", "/pipeline", "/studio", "/crm", "/analytics", "/ops?tab=profile", "/ops?tab=settings"];
+    const routes = ["/cockpit", "/feed", "/pipeline", "/studio", "/crm", "/analytics", "/settings", "/settings?tab=profile"];
 
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -173,7 +173,7 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
         const overflowLight = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
         expect(overflowLight, `Horizontal overflow in Light at ${vp.name} ${route}`).toBe(false);
 
-        if (route === "/ops?tab=settings") {
+        if (route === "/settings") {
           for (const id of [
             "byok-provider",
             "byok-budget",

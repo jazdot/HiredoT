@@ -12,6 +12,7 @@ import {
   EmptyState,
   ErrorState,
   OptimisticIndicator,
+  PillTrack,
   SkeletonList,
 } from "../../components/ui";
 
@@ -184,31 +185,18 @@ export function StudioPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-inkPrimary">Resume &amp; Proof Studio</h1>
-          <p className="text-xs text-inkSecondary">
-            Zero-hallucination MasterProfile builder, career-ops fact verification gate, and Typst ATS PDF compiler.
-          </p>
-        </div>
+        <h1 className="text-xl font-bold text-inkPrimary">Studio</h1>
 
-        <div className="inline-flex rounded-md border border-borderSubtle bg-surface p-0.5 self-start">
-          {[
+        <PillTrack
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          items={[
             { id: "tailor", label: "CV Tailor & Diff" },
             { id: "profile", label: "MasterProfile" },
             { id: "stories", label: "STAR Bank" },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded ${
-                tab === t.id ? "bg-subtle text-inkPrimary font-semibold" : "text-inkSecondary"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+          ]}
+        />
       </div>
 
       <JitSetupBanner moduleId="studio_proof" />

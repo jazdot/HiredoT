@@ -2,6 +2,7 @@ import React from "react";
 import DOMPurify from "dompurify";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { clsx } from "clsx";
+import { HorizontalScrollStrip } from "./HorizontalScrollStrip";
 
 export function cn(...parts: Array<string | false | null | undefined>) {
   return clsx(parts);
@@ -104,41 +105,38 @@ export function PillTrack<T extends string>({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "inline-flex items-center gap-1 p-1 rounded-full bg-subtle border border-borderSubtle overflow-x-auto max-w-full",
-        className
-      )}
-    >
-      {items.map((item) => {
-        const active = item.id === value;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onChange(item.id)}
-            className={cn(
-              "dotrade-press shrink-0 inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap",
-              size === "sm" ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-xs",
-              active
-                ? "bg-surface text-inkPrimary shadow-sm"
-                : "text-inkSecondary hover:text-inkPrimary"
-            )}
-          >
-            <span>{item.label}</span>
-            {item.count !== undefined && (
-              <span
-                className={cn(
-                  "font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full",
-                  active ? "bg-subtle text-inkPrimary" : "text-inkMuted"
-                )}
-              >
-                {item.count}
-              </span>
-            )}
-          </button>
-        );
-      })}
+    <div className={cn("inline-flex max-w-full rounded-full bg-subtle border border-borderSubtle p-1 overflow-hidden", className)}>
+      <HorizontalScrollStrip edgeFromClassName="from-subtle" innerClassName="flex items-center gap-1">
+        {items.map((item) => {
+          const active = item.id === value;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onChange(item.id)}
+              className={cn(
+                "dotrade-press shrink-0 inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap",
+                size === "sm" ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-xs",
+                active
+                  ? "bg-surface text-inkPrimary shadow-sm"
+                  : "text-inkSecondary hover:text-inkPrimary"
+              )}
+            >
+              <span>{item.label}</span>
+              {item.count !== undefined && (
+                <span
+                  className={cn(
+                    "font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full",
+                    active ? "bg-subtle text-inkPrimary" : "text-inkMuted"
+                  )}
+                >
+                  {item.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </HorizontalScrollStrip>
     </div>
   );
 }

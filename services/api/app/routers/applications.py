@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import require_scopes
+from app.core.security import require_scopes, require_candidate_scopes
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company
 from app.models.pipeline import Application, ApplicationEvent, JobEvaluation
@@ -83,7 +83,7 @@ def _serialize_app(
 @router.get("", response_model=list[ApplicationOut])
 async def list_applications(
     stage: str | None = Query(default=None),
-    user: User = Depends(require_scopes("applications:read")),
+    user: User = Depends(require_candidate_scopes("applications:read")),
     db: AsyncSession = Depends(get_db),
 ) -> list[ApplicationOut]:
     stmt = select(Application).where(Application.user_id == user.id)
@@ -127,7 +127,7 @@ async def list_applications(
 @router.post("", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)
 async def create_or_upsert_application(
     payload: ApplicationCreateRequest,
-    user: User = Depends(require_scopes("applications:write")),
+    user: User = Depends(require_candidate_scopes("applications:write")),
     db: AsyncSession = Depends(get_db),
 ) -> ApplicationOut:
     job = await db.get(CanonicalJob, payload.canonical_job_id)
@@ -184,7 +184,7 @@ async def create_or_upsert_application(
 async def update_application(
     application_id: UUID,
     payload: ApplicationUpdateRequest,
-    user: User = Depends(require_scopes("applications:write")),
+    user: User = Depends(require_candidate_scopes("applications:write")),
     db: AsyncSession = Depends(get_db),
 ) -> ApplicationOut:
     app_rec = (
@@ -250,7 +250,7 @@ async def update_application(
 @router.get("/{application_id}/events", response_model=list[ApplicationEventOut])
 async def list_application_events(
     application_id: UUID,
-    user: User = Depends(require_scopes("applications:read")),
+    user: User = Depends(require_candidate_scopes("applications:read")),
     db: AsyncSession = Depends(get_db),
 ) -> list[ApplicationEventOut]:
     app_rec = (
@@ -275,7 +275,7 @@ async def list_application_events(
 @router.delete("/{application_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_application(
     application_id: UUID,
-    user: User = Depends(require_scopes("applications:write")),
+    user: User = Depends(require_candidate_scopes("applications:write")),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     app_rec = (

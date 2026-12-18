@@ -1,3 +1,5 @@
+from uuid import UUID
+from app.schemas.crm import EmployerApplicantStageUpdateRequest
 """Two-Sided Employer Lite Portal: Verified Domain, Direct Job Post, ATS Sync, and On-Time SLA Badge."""
 from uuid import UUID
 
@@ -8,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.ssrf import validate_public_http_url
-from app.core.security import require_roles
+from app.core.security import require_roles, require_employer_or_admin
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.ingestion.deduplicator import IncomingJobPayload, get_or_create_company, upsert_canonical_job
 from app.models.auth import User
@@ -23,7 +25,7 @@ router = APIRouter(prefix="/api/v1/employer", tags=["employer"])
 
 @router.get("/profile")
 async def get_employer_profile(
-    user: User = Depends(require_roles("employer", "admin")),
+    user: User = Depends(require_employer_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     ep = (
@@ -48,7 +50,7 @@ async def get_employer_profile(
 @router.post("/setup")
 async def setup_employer_profile(
     payload: EmployerSetupRequest,
-    user: User = Depends(require_roles("employer", "admin")),
+    user: User = Depends(require_employer_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     company = await get_or_create_company(
@@ -91,7 +93,7 @@ async def setup_employer_profile(
 @router.post("/jobs", response_model=CanonicalJobOut, status_code=status.HTTP_201_CREATED)
 async def post_employer_job(
     payload: EmployerDirectJobRequest,
-    user: User = Depends(require_roles("employer", "admin")),
+    user: User = Depends(require_employer_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> CanonicalJobOut:
     ep = (
@@ -136,7 +138,7 @@ async def post_employer_job(
 
 @router.get("/jobs", response_model=list[CanonicalJobOut])
 async def list_employer_jobs(
-    user: User = Depends(require_roles("employer", "admin")),
+    user: User = Depends(require_employer_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[CanonicalJobOut]:
     ep = (
@@ -158,7 +160,7 @@ async def list_employer_jobs(
 @router.post("/ats-sync")
 async def sync_employer_ats(
     careers_url: str,
-    user: User = Depends(require_roles("employer", "admin")),
+    user: User = Depends(require_employer_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     ep = (
@@ -199,3 +201,176 @@ async def sync_employer_ats(
         imported += 1
     await db.commit()
     return {"provider": scan.get("provider"), "imported": imported, "error": scan.get("error")}
+
+
+@router.get("/applicants")
+async def list_employer_applicants(
+    user: User = Depends(require_employer_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import UTC, datetime
+    from statistics import median as _median
+
+    from app.models.jobs import CanonicalJob
+    from app.models.pipeline import Application
+    from app.schemas.crm import EmployerApplicantOut, EmployerApplicantsResponse
+
+    ep = (await db.execute(select(EmployerProfile).where(EmployerProfile.user_id == user.id))).scalar_one_or_none()
+    if not ep:
+        return EmployerApplicantsResponse(
+            total_applicants=0,
+            at_risk_count=0,
+            responded_count=0,
+            sla_committed_days=14,
+            items=[],
+        )
+
+    rows = (
+        await db.execute(
+            select(Application, CanonicalJob.title, User.full_name)
+            .join(CanonicalJob, Application.canonical_job_id == CanonicalJob.id)
+            .join(User, Application.user_id == User.id)
+            .where(
+                Application.company_id == ep.company_id,
+                Application.stage.notin_(("saved", "evaluating", "ready")),
+            )
+            .order_by(Application.applied_at.desc().nullslast(), Application.created_at.desc())
+        )
+    ).all()
+
+    now = datetime.now(UTC)
+    warn_threshold_hours = max(ep.sla_committed_days * 24.0, 24.0) * 0.75
+    items: list[EmployerApplicantOut] = []
+    responded_count = 0
+    at_risk_count = 0
+    for app_row, job_title, candidate_name in rows:
+        ref_start = app_row.applied_at or app_row.created_at
+        if ref_start.tzinfo is None:
+            ref_start = ref_start.replace(tzinfo=UTC)
+        ref_end = app_row.first_response_at or now
+        if ref_end.tzinfo is None:
+            ref_end = ref_end.replace(tzinfo=UTC)
+        elapsed_hours = round(max((ref_end - ref_start).total_seconds() / 3600.0, 0.0), 1)
+        at_risk = app_row.first_response_at is None and elapsed_hours >= warn_threshold_hours
+        if app_row.first_response_at is not None:
+            responded_count += 1
+        if at_risk:
+            at_risk_count += 1
+        items.append(
+            EmployerApplicantOut(
+                application_id=app_row.id,
+                canonical_job_id=app_row.canonical_job_id,
+                job_title=job_title,
+                candidate_name=candidate_name,
+                stage=app_row.stage,
+                applied_at=app_row.applied_at,
+                first_response_at=app_row.first_response_at,
+                sla_hours_elapsed=elapsed_hours,
+                sla_at_risk=at_risk,
+            )
+        )
+
+    return EmployerApplicantsResponse(
+        total_applicants=len(items),
+        at_risk_count=at_risk_count,
+        responded_count=responded_count,
+        sla_committed_days=ep.sla_committed_days,
+        items=items,
+    )
+
+
+@router.patch("/applicants/{application_id}")
+async def update_employer_applicant_stage(
+    application_id: UUID,
+    payload: EmployerApplicantStageUpdateRequest,
+    user: User = Depends(require_employer_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import UTC, datetime
+    from statistics import median as _median
+
+    from app.models.jobs import CanonicalJob, Company
+    from app.models.pipeline import Application, ApplicationEvent
+    from app.schemas.crm import EmployerApplicantOut
+
+    ep = (await db.execute(select(EmployerProfile).where(EmployerProfile.user_id == user.id))).scalar_one_or_none()
+    if not ep:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employer profile not configured")
+
+    row = (
+        await db.execute(
+            select(Application, CanonicalJob.title, User.full_name)
+            .join(CanonicalJob, Application.canonical_job_id == CanonicalJob.id)
+            .join(User, Application.user_id == User.id)
+            .where(Application.id == application_id, Application.company_id == ep.company_id)
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Applicant not found")
+
+    app_row, job_title, candidate_name = row
+    now = datetime.now(UTC)
+    from_stage = app_row.stage
+    app_row.stage = payload.stage
+    if app_row.first_response_at is None and payload.stage != "applied":
+        app_row.first_response_at = now
+    app_row.silence_days_computed = 0
+
+    db.add(
+        ApplicationEvent(
+            application_id=app_row.id,
+            from_stage=from_stage,
+            to_stage=payload.stage,
+            trigger="employer_portal",
+        )
+    )
+
+    # Recompute company responsiveness median when a response timestamp is present
+    if app_row.first_response_at is not None:
+        comp = await db.get(Company, ep.company_id)
+        if comp:
+            comp_apps = (
+                await db.execute(
+                    select(Application).where(
+                        Application.company_id == ep.company_id,
+                        Application.first_response_at.is_not(None),
+                    )
+                )
+            ).scalars().all()
+            deltas: list[float] = []
+            for a in comp_apps:
+                start = a.applied_at or a.created_at
+                end = a.first_response_at
+                if start and end:
+                    if start.tzinfo is None:
+                        start = start.replace(tzinfo=UTC)
+                    if end.tzinfo is None:
+                        end = end.replace(tzinfo=UTC)
+                    deltas.append(max((end - start).total_seconds() / 3600.0, 0.1))
+            if deltas:
+                comp.response_sample_count = len(deltas)
+                comp.median_response_hours = round(_median(deltas), 1)
+
+    await db.commit()
+    await db.refresh(app_row)
+
+    ref_start = app_row.applied_at or app_row.created_at
+    if ref_start.tzinfo is None:
+        ref_start = ref_start.replace(tzinfo=UTC)
+    ref_end = app_row.first_response_at or now
+    if ref_end.tzinfo is None:
+        ref_end = ref_end.replace(tzinfo=UTC)
+    elapsed_hours = round(max((ref_end - ref_start).total_seconds() / 3600.0, 0.0), 1)
+    warn_threshold_hours = max(ep.sla_committed_days * 24.0, 24.0) * 0.75
+
+    return EmployerApplicantOut(
+        application_id=app_row.id,
+        canonical_job_id=app_row.canonical_job_id,
+        job_title=job_title,
+        candidate_name=candidate_name,
+        stage=app_row.stage,
+        applied_at=app_row.applied_at,
+        first_response_at=app_row.first_response_at,
+        sla_hours_elapsed=elapsed_hours,
+        sla_at_risk=app_row.first_response_at is None and elapsed_hours >= warn_threshold_hours,
+    )

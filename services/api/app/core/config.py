@@ -50,11 +50,16 @@ class Settings(BaseSettings):
     inbound_webhook_secret: str = "dev-inbound-secret"
     pdf_storage_dir: str = "./storage/resumes"
 
+    admin_emails: str = ""
+
     def parsed_invite_codes(self) -> set[str]:
         return {c.strip() for c in (self.registration_invite_codes or "").split(",") if c.strip()}
 
     def parsed_lab_llm_emails(self) -> set[str]:
         return {e.strip().lower() for e in (self.lab_llm_allowed_emails or "").split(",") if e.strip()}
+
+    def parsed_admin_emails(self) -> set[str]:
+        return {e.strip().lower() for e in (self.admin_emails or "").split(",") if e.strip()}
 
     def parsed_cors_origins(self) -> list[str]:
         extra = [o.strip() for o in (self.cors_origins or "").split(",") if o.strip()]

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import get_current_user, require_scopes
+from app.core.security import get_current_user, require_scopes, require_candidate_or_admin, require_candidate_scopes
 from app.models.auth import User
 from app.models.jobs import CanonicalJob
 from app.models.pipeline import TailoredResume
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/v1/resumes", tags=["resumes"])
 
 @router.get("", response_model=list[TailoredResumeOut])
 async def list_resumes(
-    user: User = Depends(require_scopes("resumes:read")),
+    user: User = Depends(require_candidate_scopes("resumes:read")),
     db: AsyncSession = Depends(get_db),
 ) -> list[TailoredResumeOut]:
     rows = (
@@ -39,7 +39,7 @@ async def list_resumes(
 async def tailor_resume(
     payload: TailorResumeRequest,
     async_mode: bool = Query(default=False),
-    user: User = Depends(require_scopes("resumes:write")),
+    user: User = Depends(require_candidate_scopes("resumes:write")),
     db: AsyncSession = Depends(get_db),
 ):
     job = None
@@ -97,7 +97,7 @@ async def tailor_resume(
 @router.get("/tasks/{task_id}")
 async def get_tailor_task_status(
     task_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_candidate_or_admin),
 ) -> dict:
     state = await get_ai_task_state(task_id)
     if not state or state.get("user_id") != str(user.id):
@@ -117,7 +117,7 @@ async def get_tailor_task_status(
 @router.get("/{resume_id}", response_model=TailoredResumeOut)
 async def get_resume(
     resume_id: UUID,
-    user: User = Depends(require_scopes("resumes:read")),
+    user: User = Depends(require_candidate_scopes("resumes:read")),
     db: AsyncSession = Depends(get_db),
 ) -> TailoredResumeOut:
     resume = (
@@ -135,7 +135,7 @@ async def get_resume(
 @router.get("/{resume_id}/pdf")
 async def download_resume_pdf(
     resume_id: UUID,
-    user: User = Depends(require_scopes("resumes:read")),
+    user: User = Depends(require_candidate_scopes("resumes:read")),
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
     resume = (

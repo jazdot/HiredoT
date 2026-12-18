@@ -169,11 +169,15 @@ async def register(
             detail="Email is already registered",
         )
 
+    assigned_role = "admin" if email_norm in settings.parsed_admin_emails() else payload.role
+    if assigned_role == "admin":
+        allow_lab = True
+
     user = User(
         email=email_norm,
         password_hash=hash_password(payload.password),
         full_name=payload.full_name.strip(),
-        role=payload.role,
+        role=assigned_role,
         timezone=payload.timezone,
         preferences_json=prefs,
         inbound_track_alias=_build_inbound_alias(),
@@ -182,7 +186,7 @@ async def register(
     db.add(user)
     await db.flush()
 
-    if user.role == "candidate":
+    if user.role in ("candidate", "admin"):
         db.add(
             CandidateProfile(
                 user_id=user.id,
@@ -227,11 +231,17 @@ async def login(
         )
     await clear_auth_failures(scope_key)
 
+    settings = get_settings()
+    if email_norm in settings.parsed_admin_emails() and (user.role != "admin" or not user.allow_lab_llm):
+        user.role = "admin"
+        user.allow_lab_llm = True
+
     access_token, expires_in = create_access_token(user)
     refresh_token = await issue_refresh_token(
         db, user, device_info=payload.device_info or request.headers.get("User-Agent")
     )
     await db.commit()
+    await db.refresh(user)
     set_auth_cookies(response, access_token, refresh_token)
     return TokenResponse(
         access_token=access_token,

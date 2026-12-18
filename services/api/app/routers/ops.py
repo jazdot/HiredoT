@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_admin
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
 from app.ingestion.liveness import dispatch_first_mover_alerts
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/v1/ops", tags=["ops"])
 @router.get("/runner-logs")
 async def get_runner_logs(
     limit: int = Query(default=30, ge=5, le=100),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
@@ -96,7 +96,7 @@ async def get_runner_logs(
 
 @router.post("/scan-now")
 async def trigger_watchlist_scan_now(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
