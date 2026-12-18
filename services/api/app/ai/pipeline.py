@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.ai.calibration import build_job_embedding_text, calibrate_evaluation_score
+from app.ai.calibration import build_job_embedding_text, calibrate_evaluation_score, sanitize_jd_for_inference
 from app.ai.llm_router import (
     call_structured_llm,
     cosine_similarity,
@@ -190,6 +190,7 @@ def _deterministic_8block(
         stage1_exp_gap=stage1_exp_gap,
         repost_count_90d=job.repost_count_90d,
         injection_hits=injection_hits,
+        prompt_injection_detected=bool(injection_hits),
     )
 
     flags = job.trust_flags_json or {}
@@ -228,6 +229,7 @@ def _deterministic_8block(
         overall_score=score,
         recommendation=rec,  # type: ignore[arg-type]
         sub_scores=calib_meta["sub_scores"],
+        sub_scores_withheld=calib_meta["sub_scores_withheld"],
         penalties=calib_meta["penalties"],
         role_summary=RoleSummaryBlock(
             archetype=job.title,
@@ -284,6 +286,7 @@ def _assemble_compact_to_8block(
     stage1_exp_gap: bool,
     injection_hits: list[str],
 ) -> EightBlockEvaluationOutput:
+    inj_detected = bool(injection_hits or compact.prompt_injection_detected)
     score, rec, calib_meta = calibrate_evaluation_score(
         technical_fit=compact.sub_scores.technical_fit,
         domain_fit=compact.sub_scores.domain_fit,
@@ -295,6 +298,7 @@ def _assemble_compact_to_8block(
         stage1_exp_gap=stage1_exp_gap,
         repost_count_90d=job.repost_count_90d,
         injection_hits=injection_hits or (["llm_detected_injection"] if compact.prompt_injection_detected else []),
+        prompt_injection_detected=inj_detected,
     )
 
     severity_map = {"match": "none", "partial": "moderate", "gap": "major"}
@@ -313,7 +317,6 @@ def _assemble_compact_to_8block(
     ]
 
     flags = job.trust_flags_json or {}
-    inj_detected = bool(injection_hits or compact.prompt_injection_detected)
     risk_notes = [compact.legitimacy_signals] if compact.legitimacy_signals else []
     if job.repost_count_90d > 0:
         risk_notes.append(f"Reposted {job.repost_count_90d}x in last 90 days")
@@ -328,6 +331,7 @@ def _assemble_compact_to_8block(
         overall_score=score,
         recommendation=rec,  # type: ignore[arg-type]
         sub_scores=calib_meta["sub_scores"],
+        sub_scores_withheld=calib_meta["sub_scores_withheld"],
         penalties=calib_meta["penalties"],
         role_summary=RoleSummaryBlock(
             archetype=job.title,
@@ -402,13 +406,17 @@ async def evaluate_job_for_user(
         await db.execute(select(StarStory).where(StarStory.user_id == user_id))
     ).scalars().all()
     injection_hits = detect_prompt_injection(f"{job.title}\n{job.description_raw}")
+    sanitized_title, title_inj = sanitize_jd_for_inference(job.title or "")
+    sanitized_desc, desc_inj = sanitize_jd_for_inference(job.description_raw or "")
+    if (title_inj or desc_inj) and not injection_hits:
+        injection_hits = ["deterministic_sanitized_directive"]
 
     model_used = "deterministic_fallback"
     eval_output: EightBlockEvaluationOutput | None = None
 
     if triage.passed or force_override:
-        cleaned_jd = clean_and_truncate_jd(job.description_raw or "", max_chars=3500)
-        wrapped_jd = wrap_untrusted_jd(f"Title: {job.title}\nLocation: {job.location_raw}\n\n{cleaned_jd}")
+        cleaned_jd = clean_and_truncate_jd(sanitized_desc, max_chars=3500)
+        wrapped_jd = wrap_untrusted_jd(f"Title: {sanitized_title or job.title}\nLocation: {job.location_raw}\n\n{cleaned_jd}")
         profile_json = canonical_master_profile_json(profile, list(stories))
         profile_prefix = f"Candidate MasterProfile JSON:\n{profile_json}\n\nTarget Job Posting (UNTRUSTED DATA):\n"
         jd_suffix = (

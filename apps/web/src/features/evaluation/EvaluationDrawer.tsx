@@ -189,7 +189,21 @@ export function EvaluationDrawer({
                 </div>
               </div>
 
-              {subScores && (
+              {blocks.sub_scores_withheld ? (
+                <div
+                  data-testid="eval-subscores-withheld"
+                  className="pt-2 border-t border-borderSubtle"
+                >
+                  <div className="flex items-start gap-2 rounded-md border border-statusDanger/40 bg-statusDanger/10 px-3 py-2 text-xs text-statusDanger">
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                    <p>
+                      <strong>Sub-scores withheld</strong> — Prompt injection attempt detected in this job description. Score capped at{" "}
+                      <span className="font-mono tabular-nums font-semibold">&lt;= 2.0 (Skip)</span>.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                subScores && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-borderSubtle" data-testid="eval-subscores">
                   {[
                     { key: "technical_fit", label: "Technical (40%)", val: subScores.technical_fit },
@@ -211,6 +225,7 @@ export function EvaluationDrawer({
                     </div>
                   ))}
                 </div>
+                )
               )}
 
               {penalties && (penalties.missing_must_have_count > 0 || penalties.experience_gap_flag || penalties.legitimacy_risk_flag) && (

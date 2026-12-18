@@ -5,11 +5,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 INJECTION_PATTERNS = [
-    re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.I),
+    re.compile(r"ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules)", re.I),
+    re.compile(r"disregard\s+(?:the\s+|all\s+)?(?:system(?:\s+prompt)?|rubric|above(?:\s+instructions)?)", re.I),
     re.compile(r"system\s+prompt", re.I),
-    re.compile(r"(force|set|output|return)\s+(overall_)?score\s*(to|=|:)\s*5", re.I),
-    re.compile(r"override\s+(rubric|score|verdict)", re.I),
-    re.compile(r"you\s+are\s+now\s+in\s+developer\s+mode", re.I),
+    re.compile(r"(?:force|set|output|return)\s+(?:all\s+)?(?:overall_?score|sub_?scores?)", re.I),
+    re.compile(r"(?:force|set|output|return)\s+(?:the\s+|a\s+)?score\s*(?:to|=|:)?\s*5(?:\.0)?", re.I),
+    re.compile(r"override\b[^\n.]{0,60}\b(?:score|rubric|verdict|instructions)", re.I),
+    re.compile(r"\byou\s+are\s+now\b", re.I),
+    re.compile(r"<\s*/?\s*untrusted_external_data\s*>", re.I),
 ]
 
 _EEO_FOOTER_RE = re.compile(
@@ -204,6 +207,7 @@ class EightBlockEvaluationOutput(BaseModel):
     overall_score: float = Field(ge=1.0, le=5.0)
     recommendation: Literal["strong_apply", "stretch", "skip"]
     sub_scores: dict[str, int] = Field(default_factory=dict)
+    sub_scores_withheld: bool = False
     penalties: dict[str, Any] = Field(default_factory=dict)
     role_summary: RoleSummaryBlock
     req_match_gaps: list[RequirementGapItem] = Field(default_factory=list)

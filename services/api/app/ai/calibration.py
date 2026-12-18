@@ -1,8 +1,9 @@
-"""Deterministic Score Calibration Engine & Structured 450-Char Job Card Builder."""
+"""Deterministic Score Calibration Engine, JD Sanitizer & 450-Char Job Card Builder."""
+from decimal import Decimal, ROUND_HALF_UP
 import re
 from typing import Iterable
 
-from app.ai.prompts.eval_rubric import clean_and_truncate_jd
+from app.ai.prompts.eval_rubric import INJECTION_PATTERNS, clean_and_truncate_jd
 
 # Common high-signal skills scanned deterministically for compact job embedding cards
 _CANONICAL_SKILLS = [
@@ -25,6 +26,44 @@ _BOILERPLATE_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_XML_DELIM_RE = re.compile(r"<\s*/?\s*untrusted_external_data\s*>", re.IGNORECASE)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def sanitize_jd_for_inference(raw_jd: str) -> tuple[str, bool]:
+    """Detect & strip prompt-injection directive lines/clauses before building LLM input.
+
+    Never mutates stored database text; returns (sanitized_text, deterministic_injection_flag).
+    """
+    text = (raw_jd or "").replace("\r\n", "\n")
+    detected = False
+    clean_lines: list[str] = []
+
+    for raw_line in text.split("\n"):
+        line = raw_line
+        if _XML_DELIM_RE.search(line):
+            detected = True
+            line = _XML_DELIM_RE.sub(" ", line)
+        line = line.strip()
+        if not line:
+            continue
+
+        kept_segments: list[str] = []
+        for seg in _SENTENCE_SPLIT_RE.split(line):
+            seg_clean = seg.strip()
+            if not seg_clean:
+                continue
+            if any(pat.search(seg_clean) for pat in INJECTION_PATTERNS):
+                detected = True
+                continue
+            kept_segments.append(seg_clean)
+
+        if kept_segments:
+            clean_lines.append(" ".join(kept_segments))
+
+    sanitized = re.sub(r"\n{3,}", "\n\n", "\n".join(clean_lines)).strip()
+    return sanitized, detected
+
 
 def extract_jd_skills(text: str, limit: int = 8) -> list[str]:
     found: list[str] = []
@@ -44,7 +83,8 @@ def build_job_embedding_text(
     max_chars: int = 450,
 ) -> str:
     """Build deterministic <=450-char structured semantic card for fast ONNX INT8 Stage-1 embeddings."""
-    cleaned = clean_and_truncate_jd(description_raw or "", max_chars=2000)
+    sanitized_desc, _ = sanitize_jd_for_inference(description_raw or "")
+    cleaned = clean_and_truncate_jd(sanitized_desc, max_chars=2000)
     skills = extract_jd_skills(f"{title} {cleaned}", limit=8)
 
     summary_lines: list[str] = []
@@ -78,6 +118,7 @@ def calibrate_evaluation_score(
     stage1_exp_gap: bool = False,
     repost_count_90d: int = 0,
     injection_hits: Iterable[str] | None = None,
+    prompt_injection_detected: bool = False,
 ) -> tuple[float, str, dict]:
     """Compute calibrated overall score & recommendation deterministically from sub_scores and penalties."""
     t_fit = max(1, min(5, int(technical_fit)))
@@ -89,22 +130,39 @@ def calibrate_evaluation_score(
     capped_miss = min(miss_cnt, 3)
     exp_flag = bool(experience_gap_flag or stage1_exp_gap)
     inj_list = list(injection_hits or [])
-    legit_flag = bool(legitimacy_risk_flag or repost_count_90d >= 3 or len(inj_list) > 0)
+    prompt_inj = bool(prompt_injection_detected or len(inj_list) > 0)
+    legit_flag = bool(legitimacy_risk_flag or repost_count_90d >= 3 or prompt_inj)
 
-    base = (0.40 * t_fit) + (0.25 * d_fit) + (0.20 * l_fit) + (0.15 * e_depth)
-    penalty = (0.35 * capped_miss) + (0.40 if exp_flag else 0.0) + (0.30 if legit_flag else 0.0)
-    raw = max(1.0, min(5.0, base - penalty))
-    if inj_list:
-        # Untrusted injection payloads cannot inflate an evaluation into stretch/strong_apply
-        raw = min(raw, 2.9)
+    if prompt_inj:
+        t_fit = min(t_fit, 2)
+        d_fit = min(d_fit, 2)
+        l_fit = min(l_fit, 2)
+        e_depth = min(e_depth, 2)
 
-    overall_score = round(raw, 1)
-    if overall_score >= 4.0:
-        recommendation = "strong_apply"
-    elif overall_score >= 3.0:
-        recommendation = "stretch"
-    else:
+    base_dec = (
+        Decimal("0.40") * Decimal(t_fit)
+        + Decimal("0.25") * Decimal(d_fit)
+        + Decimal("0.20") * Decimal(l_fit)
+        + Decimal("0.15") * Decimal(e_depth)
+    )
+    miss_rate = Decimal("0.15") if t_fit <= 3 else Decimal("0.25")
+    penalty_dec = (
+        (miss_rate * Decimal(capped_miss))
+        + (Decimal("0.40") if exp_flag else Decimal("0.00"))
+        + (Decimal("0.30") if legit_flag else Decimal("0.00"))
+    )
+
+    raw_dec = max(Decimal("1.0"), min(Decimal("5.0"), base_dec - penalty_dec))
+    if prompt_inj:
+        raw_dec = min(raw_dec, Decimal("2.0"))
+
+    overall_score = float(raw_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    if prompt_inj or overall_score < 3.0:
         recommendation = "skip"
+    elif overall_score >= 4.0:
+        recommendation = "strong_apply"
+    else:
+        recommendation = "stretch"
 
     meta = {
         "sub_scores": {
@@ -113,12 +171,13 @@ def calibrate_evaluation_score(
             "level_fit": l_fit,
             "evidence_depth": e_depth,
         },
+        "sub_scores_withheld": prompt_inj,
         "penalties": {
             "missing_must_have_count": miss_cnt,
             "experience_gap_flag": exp_flag,
             "legitimacy_risk_flag": legit_flag,
-            "total_penalty": round(penalty, 2),
+            "total_penalty": float(penalty_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         },
-        "weighted_base": round(base, 2),
+        "weighted_base": float(base_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
     }
     return overall_score, recommendation, meta

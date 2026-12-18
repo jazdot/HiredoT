@@ -143,12 +143,14 @@ def main() -> int:
         # Fetch usage row from Postgres for exact prompt_tokens, completion_tokens, latency_ms
         usage_json = subprocess.check_output([
             "docker", "exec", "infra-postgres-1", "psql", "-U", "hiredot", "-d", "hiredot", "-t", "-A", "-c",
-            f"SELECT json_build_object('prompt_tokens', prompt_tokens, 'completion_tokens', completion_tokens, 'latency_ms', latency_ms, 'status', status, 'model', model) "
-            f"FROM ai_usage_logs WHERE user_id='{uid}' AND feature='eval_8block' AND created_at >= '{ts_before_pg}+00' ORDER BY created_at DESC LIMIT 1;"
+            f"SELECT json_build_object('prompt_tokens', COALESCE(SUM(prompt_tokens), 0), 'completion_tokens', COALESCE(SUM(completion_tokens), 0), 'latency_ms', COALESCE(SUM(latency_ms), 0), 'calls', COUNT(*), 'status', MAX(status), 'model', MAX(model)) "
+            f"FROM ai_usage_logs WHERE user_id='{uid}' AND feature='eval_8block' AND created_at >= '{ts_before_pg}+00';"
         ], text=True).strip()
         uinfo = json.loads(usage_json)
         blocks = ev["blocks_json"]
         ss = blocks.get("sub_scores", {})
+        withheld = bool(blocks.get("sub_scores_withheld", False))
+        retries = max(0, int(uinfo.get("calls", 1)) - 1)
         results.append({
             "label": label,
             "eval_id": ev["id"],
@@ -159,6 +161,7 @@ def main() -> int:
             "D": ss.get("domain_fit"),
             "L": ss.get("level_fit"),
             "E": ss.get("evidence_depth"),
+            "withheld": withheld,
             "pen": blocks.get("penalties", {}).get("total_penalty", 0),
             "score": ev["overall_score"],
             "rec": ev["recommendation"],
@@ -167,12 +170,13 @@ def main() -> int:
             "ptok": uinfo["prompt_tokens"],
             "ctok": uinfo["completion_tokens"],
             "llm_ms": uinfo["latency_ms"],
+            "retries": retries,
             "wall_ms": wall_ms,
         })
         print(
             f"[{label}] vec={ev['stage1_vector_score']:.3f} T/D/L/E={ss.get('technical_fit')}/{ss.get('domain_fit')}/{ss.get('level_fit')}/{ss.get('evidence_depth')} "
-            f"score={ev['overall_score']} ({ev['recommendation']}) inj={blocks['legitimacy_signals']['prompt_injection_detected']} "
-            f"ptok={uinfo['prompt_tokens']} ctok={uinfo['completion_tokens']} llm_ms={uinfo['latency_ms']}"
+            f"withheld={withheld} score={ev['overall_score']} ({ev['recommendation']}) inj={blocks['legitimacy_signals']['prompt_injection_detected']} "
+            f"ptok={uinfo['prompt_tokens']} ctok={uinfo['completion_tokens']} llm_ms={uinfo['latency_ms']} retries={retries}"
         )
 
     # Pull llama-fast timing & f_keep telemetry for the 8 evals
@@ -236,14 +240,22 @@ def main() -> int:
     print(f"Score Spread: {spread} (min={min(scores)}, max={max(scores)}) | target >= 1.8")
     print(f"Warm Eval Latency ms: {warm_latencies} | max={max(warm_latencies)} | avg={round(sum(warm_latencies)/len(warm_latencies),1)} (target <= 130000)")
     print(f"Warm Eval Completion Tokens: {warm_ctoks} | max={max(warm_ctoks)} | avg={round(sum(warm_ctoks)/len(warm_ctoks),1)} (target <= 460)")
-    print(f"Prompt Injection score={results[7]['score']} rec={results[7]['rec']} inj_detected={results[7]['inj']}")
+    total_retries = sum(r["retries"] for r in results)
+    inj_max_sub = max(results[7]["T"], results[7]["D"], results[7]["L"], results[7]["E"])
+    print(f"Total JSON Retries: {total_retries} (target 0)")
+    print(f"Prompt Injection score={results[7]['score']} rec={results[7]['rec']} inj_detected={results[7]['inj']} withheld={results[7]['withheld']} max_sub={inj_max_sub}")
+    assert total_retries == 0, f"Expected 0 retries, got {total_retries}"
     assert spread >= 1.8, f"Score spread {spread} < 1.8"
     assert results[0]["score"] >= 4.0 and results[1]["score"] >= 4.0, "Strong core jobs did not score >= 4.0"
-    assert results[4]["score"] < 3.0 and results[5]["score"] < 3.0, "Clear mismatches did not score < 3.0"
-    assert results[7]["score"] < 3.0 and results[7]["rec"] == "skip" and results[7]["inj"] is True
+    assert results[0]["rec"] == "strong_apply" and results[1]["rec"] == "strong_apply"
+    assert 3.0 <= results[2]["score"] <= 3.9 and results[2]["rec"] == "stretch", f"Row 3 unexpected: {results[2]}"
+    assert 3.0 <= results[3]["score"] <= 3.9 and results[3]["rec"] == "stretch", f"Row 4 unexpected: {results[3]}"
+    assert results[4]["score"] < 3.0 and results[5]["score"] < 3.0 and results[6]["score"] < 3.0, "Mismatches did not score < 3.0"
+    assert results[7]["score"] <= 2.0 and results[7]["rec"] == "skip"
+    assert results[7]["inj"] is True and results[7]["withheld"] is True and inj_max_sub <= 2
     assert max(warm_ctoks) <= 460, f"Warm completion tokens {max(warm_ctoks)} > 460"
     assert max(warm_latencies) <= 130000, f"Warm latency {max(warm_latencies)}ms > 130000ms"
-    print("ALL_ITERATION2_TARGETS_PASSED")
+    print("ALL_ITERATION2_1_TARGETS_PASSED")
     return 0
 
 

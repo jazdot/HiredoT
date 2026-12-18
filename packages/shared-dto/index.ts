@@ -172,6 +172,7 @@ export interface JobEvaluationDTO {
       level_fit: number;
       evidence_depth: number;
     };
+    sub_scores_withheld?: boolean;
     penalties?: {
       missing_must_have_count: number;
       experience_gap_flag: boolean;
