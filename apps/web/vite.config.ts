@@ -8,6 +8,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "prompt",
+      useCredentials: true,
       includeAssets: [
         "favicon.ico",
         "favicon-16.png",

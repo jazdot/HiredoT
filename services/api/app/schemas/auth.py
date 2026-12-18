@@ -26,6 +26,7 @@ class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     role: Literal["candidate", "employer"] = "candidate"
     timezone: str = Field(default="UTC", max_length=64)
+    invite_code: str | None = Field(default=None, max_length=128)
 
 
 class LoginRequest(BaseModel):

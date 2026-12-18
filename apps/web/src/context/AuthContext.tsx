@@ -5,8 +5,15 @@ import type { UserDTO } from "../api/types";
 interface AuthCtx {
   user: UserDTO | null;
   loading: boolean;
+  registrationMode: "invite_only" | "open";
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, fullName: string, role: "candidate" | "employer") => Promise<void>;
+  register: (
+    email: string,
+    password: string,
+    fullName: string,
+    role: "candidate" | "employer",
+    inviteCode?: string
+  ) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -14,6 +21,7 @@ interface AuthCtx {
 const AuthContext = createContext<AuthCtx>({
   user: null,
   loading: true,
+  registrationMode: "open",
   login: async () => {},
   register: async () => {},
   logout: async () => {},
@@ -23,10 +31,14 @@ const AuthContext = createContext<AuthCtx>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserDTO | null>(null);
   const [loading, setLoading] = useState(true);
+  const [registrationMode, setRegistrationMode] = useState<"invite_only" | "open">("open");
 
   const refreshUser = async () => {
     try {
       const s = await api.session();
+      if (s.registration_mode === "invite_only" || s.registration_mode === "open") {
+        setRegistrationMode(s.registration_mode);
+      }
       setUser(s.authenticated ? s.user : null);
     } catch {
       setUser(null);
@@ -48,9 +60,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     email: string,
     password: string,
     fullName: string,
-    role: "candidate" | "employer"
+    role: "candidate" | "employer",
+    inviteCode?: string
   ) => {
-    const res = await api.register({ email, password, full_name: fullName, role });
+    const res = await api.register({
+      email,
+      password,
+      full_name: fullName,
+      role,
+      ...(inviteCode?.trim() ? { invite_code: inviteCode.trim() } : {}),
+    });
     setUser(res.user);
   };
 
@@ -60,7 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, registrationMode, login, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

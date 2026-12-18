@@ -9,7 +9,8 @@ from arq.connections import ArqRedis, RedisSettings
 from arq.cron import cron
 from sqlalchemy import select
 
-from app.ai.pipeline import evaluate_job_for_user, generate_draft_answers_for_evaluation
+from app.ai.llm_router import generate_embeddings_batch
+from app.ai.pipeline import _profile_to_text, evaluate_job_for_user, generate_draft_answers_for_evaluation, generate_gambit_pitch
 from app.core.config import get_settings
 from app.core.database import get_session_factory
 from app.core.rate_limit import get_redis
@@ -18,6 +19,7 @@ from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
 from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
 from app.ingestion.liveness import dispatch_first_mover_alerts, sweep_stale_live_jobs
 from app.models.jobs import CanonicalJob, Company, IngestionRun
+from app.models.profile import CandidateProfile
 from app.pdf.typst_compiler import tailor_and_verify_resume
 from app.schemas.ai import JobEvaluationOut, TailoredResumeOut
 
@@ -310,11 +312,117 @@ async def task_sweep_liveness(ctx: dict) -> dict:
         return await sweep_stale_live_jobs(db)
 
 
+async def task_gambit_pitch(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    company_id: str,
+    signals_text: str,
+    use_deep: bool = False,
+) -> dict:
+    lane_label = "hiredot-deep" if use_deep else "hiredot-fast"
+    await set_ai_task_state(
+        task_id,
+        {"status": "running", "stage": f"Generating Gambit pitch ({lane_label})..."},
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            company = await db.get(Company, UUID(company_id))
+            if not company:
+                await set_ai_task_state(
+                    task_id,
+                    {"status": "failed", "stage": "Failed", "error": "Company not found", "finished_at": time.time()},
+                )
+                return {"status": "failed", "error": "Company not found"}
+            pitch = await generate_gambit_pitch(
+                db,
+                user_id=UUID(user_id),
+                company=company,
+                signals_text=signals_text,
+                use_deep=use_deep,
+            )
+            await set_ai_task_state(
+                task_id,
+                {"status": "completed", "stage": "Completed", "pitch": pitch, "finished_at": time.time()},
+            )
+            return {"status": "completed"}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
+async def run_reembed_for_user(db, user_id: UUID, limit: int = 100) -> dict:
+    profile = (
+        await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
+    ).scalar_one_or_none()
+    prof_reembedded = False
+    emb_model = "none"
+    if profile is not None:
+        vecs, emb_model = await generate_embeddings_batch(db, user_id, [_profile_to_text(profile)])
+        if vecs:
+            profile.profile_embedding = vecs[0]
+            prof_reembedded = True
+
+    jobs = (
+        await db.execute(
+            select(CanonicalJob)
+            .where(CanonicalJob.status == "live")
+            .order_by(CanonicalJob.first_seen_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    if jobs:
+        job_texts = [f"{j.title}\n{(j.description_raw or '')[:2500]}" for j in jobs]
+        jvecs, emb_model = await generate_embeddings_batch(db, user_id, job_texts)
+        for j, vec in zip(jobs, jvecs):
+            j.embedding = vec
+
+    await db.commit()
+    return {
+        "profile_reembedded": prof_reembedded,
+        "jobs_reembedded": len(jobs),
+        "embedding_model": emb_model,
+    }
+
+
+async def task_reembed_jobs(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    limit: int = 100,
+) -> dict:
+    await set_ai_task_state(
+        task_id,
+        {"status": "running", "stage": f"Re-embedding profile & up to {limit} jobs..."},
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            res = await run_reembed_for_user(db, UUID(user_id), limit=limit)
+            await set_ai_task_state(
+                task_id,
+                {"status": "completed", "stage": "Completed", "result": res, "finished_at": time.time()},
+            )
+            return {"status": "completed"}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
 class WorkerSettings:
     functions = [
         task_evaluate_job,
         task_generate_draft_answers,
         task_tailor_resume,
+        task_gambit_pitch,
+        task_reembed_jobs,
         task_poll_ats_watchlists,
         task_scrape_jobspy_boards,
         task_sweep_liveness,

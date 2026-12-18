@@ -1,6 +1,8 @@
 """Job Discovery Feed, Capture, Liveness Check, Saved Searches, and Ingestion Telemetry."""
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+import time
+from uuid import UUID, uuid4
+from fastapi.responses import JSONResponse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, or_, select
@@ -415,43 +417,59 @@ async def trigger_jobspy_scrape(
     }
 
 
+@router.get("/tasks/{task_id}")
+async def get_job_task_status(
+    task_id: str,
+    user: User = Depends(get_current_user),
+) -> dict:
+    from app.workers.tasks import get_ai_task_state
+
+    state = await get_ai_task_state(task_id)
+    if not state or state.get("user_id") != str(user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job task not found")
+    end_ts = state.get("finished_at") or time.time()
+    return {
+        "task_id": task_id,
+        "status": state.get("status", "queued"),
+        "stage": state.get("stage", ""),
+        "elapsed_ms": max(0, int((end_ts - state.get("started_at", end_ts)) * 1000)),
+        "result": state.get("result"),
+        "error": state.get("error"),
+    }
+
+
 @router.post("/re-embed")
 async def reembed_jobs_and_profile(
     limit: int = Query(default=100, ge=1, le=500),
+    async_mode: bool = Query(default=False),
     user: User = Depends(require_scopes("jobs:write")),
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    profile = (
-        await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))
-    ).scalar_one_or_none()
-    prof_reembedded = False
-    emb_model = "none"
-    if profile is not None:
-        vecs, emb_model = await generate_embeddings_batch(db, user.id, [_profile_to_text(profile)])
-        if vecs:
-            profile.profile_embedding = vecs[0]
-            prof_reembedded = True
+):
+    from app.workers.tasks import enqueue_ai_task, run_reembed_for_user, set_ai_task_state
 
-    jobs = (
-        await db.execute(
-            select(CanonicalJob)
-            .where(CanonicalJob.status == "live")
-            .order_by(CanonicalJob.first_seen_at.desc())
-            .limit(limit)
+    if async_mode:
+        task_id = str(uuid4())
+        await set_ai_task_state(
+            task_id,
+            {
+                "task_id": task_id,
+                "user_id": str(user.id),
+                "status": "queued",
+                "stage": f"Queued re-embed (limit={limit})...",
+                "started_at": time.time(),
+            },
         )
-    ).scalars().all()
-    if jobs:
-        job_texts = [f"{j.title}\n{(j.description_raw or '')[:2500]}" for j in jobs]
-        jvecs, emb_model = await generate_embeddings_batch(db, user.id, job_texts)
-        for j, vec in zip(jobs, jvecs):
-            j.embedding = vec
-
-    await db.commit()
-    return {
-        "profile_reembedded": prof_reembedded,
-        "jobs_reembedded": len(jobs),
-        "embedding_model": emb_model,
-    }
+        await enqueue_ai_task("task_reembed_jobs", task_id, str(user.id), limit)
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "task_id": task_id,
+                "status": "queued",
+                "stage": f"Queued re-embed (limit={limit})...",
+                "poll_url": f"/api/v1/jobs/tasks/{task_id}",
+            },
+        )
+    return await run_reembed_for_user(db, user.id, limit=limit)
 
 
 @router.post("/capture", response_model=JobCaptureResponse, status_code=status.HTTP_201_CREATED)

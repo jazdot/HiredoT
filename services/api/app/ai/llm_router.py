@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.crypto import decrypt_secret
 from app.core.rate_limit import get_redis
-from app.models.auth import UserAiConfig
+from app.models.auth import User, UserAiConfig
 from app.models.observability import AiUsageLog
 
 T = TypeVar("T", bound=BaseModel)
@@ -195,8 +195,20 @@ async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0)
                 pass
 
 
+def is_email_allowed_for_lab_llm(email: str | None) -> bool:
+    allowlist = get_settings().parsed_lab_llm_emails()
+    if not allowlist:
+        return True
+    return (email or "").strip().lower() in allowlist
+
+
 async def resolve_user_llm_config(db: AsyncSession, user_id: UUID) -> ResolvedLlmConfig:
     settings = get_settings()
+    user_email = (
+        await db.execute(select(User.email).where(User.id == user_id))
+    ).scalar_one_or_none()
+    lab_allowed = is_email_allowed_for_lab_llm(user_email)
+
     cfg = (
         await db.execute(
             select(UserAiConfig)
@@ -208,8 +220,21 @@ async def resolve_user_llm_config(db: AsyncSession, user_id: UUID) -> ResolvedLl
         api_key = decrypt_secret(cfg.encrypted_api_key) if cfg.encrypted_api_key else None
         base_url = cfg.base_url
         if cfg.provider == "openai_compatible":
-            base_url = base_url or settings.default_llm_base_url
-            api_key = api_key or settings.default_llm_api_key or None
+            default_base = (settings.default_llm_base_url or "").rstrip("/")
+            target_base = (base_url or "").rstrip("/")
+            if not lab_allowed and (not target_base or target_base == default_base) and not api_key:
+                return ResolvedLlmConfig(
+                    provider="deterministic",
+                    model_fast="deterministic_fallback",
+                    model_deep="deterministic_fallback",
+                    embedding_model="deterministic_fallback",
+                    api_key=None,
+                    base_url=None,
+                    monthly_budget_usd=Decimal("0.00"),
+                )
+            if lab_allowed:
+                base_url = base_url or settings.default_llm_base_url
+                api_key = api_key or settings.default_llm_api_key or None
         elif cfg.provider == "ollama" and not base_url:
             base_url = settings.ollama_base_url
         return ResolvedLlmConfig(
@@ -220,6 +245,17 @@ async def resolve_user_llm_config(db: AsyncSession, user_id: UUID) -> ResolvedLl
             api_key=api_key,
             base_url=base_url,
             monthly_budget_usd=cfg.monthly_budget_usd,
+        )
+
+    if not lab_allowed:
+        return ResolvedLlmConfig(
+            provider="deterministic",
+            model_fast="deterministic_fallback",
+            model_deep="deterministic_fallback",
+            embedding_model="deterministic_fallback",
+            api_key=None,
+            base_url=None,
+            monthly_budget_usd=Decimal("0.00"),
         )
 
     provider = settings.default_llm_provider

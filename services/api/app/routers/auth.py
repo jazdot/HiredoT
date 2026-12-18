@@ -15,6 +15,7 @@ from app.core.crypto import (
     verify_password,
 )
 from app.core.database import get_db
+from app.core.rate_limit import enforce_rate_limit, extract_client_ip
 from app.core.security import (
     REFRESH_COOKIE_NAME,
     AuthContext,
@@ -49,6 +50,18 @@ def _build_inbound_alias() -> str:
     return f"track+{token}@{domain}"
 
 
+def _registration_mode() -> str:
+    return "open" if get_settings().allow_public_registration else "invite_only"
+
+
+def _is_valid_invite_code(raw_code: str | None) -> bool:
+    code = (raw_code or "").strip()
+    valid_codes = get_settings().parsed_invite_codes()
+    if not code or not valid_codes:
+        return False
+    return any(secrets.compare_digest(code, valid) for valid in valid_codes)
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
@@ -56,6 +69,14 @@ async def register(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
+    client_ip = extract_client_ip(request)
+    await enforce_rate_limit(f"auth_register:{client_ip}", max_requests=20, window_seconds=60)
+    settings = get_settings()
+    if not settings.allow_public_registration and not _is_valid_invite_code(payload.invite_code):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration is invite-only",
+        )
     email_norm = payload.email.strip().lower()
     existing = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
     if existing:
@@ -106,6 +127,8 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
+    client_ip = extract_client_ip(request)
+    await enforce_rate_limit(f"auth_login:{client_ip}", max_requests=30, window_seconds=60)
     email_norm = payload.email.strip().lower()
     user = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
     if not user or not verify_password(payload.password, user.password_hash):
@@ -211,6 +234,7 @@ async def get_session(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     from app.core.security import ACCESS_COOKIE_NAME, decode_access_token
+    reg_mode = _registration_mode()
     token = None
     auth_header = request.headers.get("Authorization", "")
     if auth_header.lower().startswith("bearer "):
@@ -218,15 +242,19 @@ async def get_session(
     elif ACCESS_COOKIE_NAME in request.cookies:
         token = request.cookies[ACCESS_COOKIE_NAME]
     if not token:
-        return {"authenticated": False, "user": None}
+        return {"authenticated": False, "user": None, "registration_mode": reg_mode}
     try:
         payload = decode_access_token(token)
         user = await db.get(User, UUID(payload["sub"]))
         if not user:
-            return {"authenticated": False, "user": None}
-        return {"authenticated": True, "user": UserOut.model_validate(user).model_dump(mode="json")}
+            return {"authenticated": False, "user": None, "registration_mode": reg_mode}
+        return {
+            "authenticated": True,
+            "user": UserOut.model_validate(user).model_dump(mode="json"),
+            "registration_mode": reg_mode,
+        }
     except Exception:
-        return {"authenticated": False, "user": None}
+        return {"authenticated": False, "user": None, "registration_mode": reg_mode}
 
 @router.get("/me", response_model=UserOut)
 async def get_me(user: User = Depends(get_current_user)) -> UserOut:

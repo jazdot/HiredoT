@@ -35,16 +35,9 @@ def create_app() -> FastAPI:
         description="HiredoT (HIRED ON TIME) Career Intelligence & Application CRM API",
         lifespan=lifespan,
     )
-    origins = [
-        settings.app_base_url,
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:4173",
-        "http://10.120.12.12:5173",
-    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=list(dict.fromkeys(origins)),
+        allow_origins=settings.parsed_cors_origins(),
         allow_origin_regex=r"^(chrome-extension://.*|moz-extension://.*)$",
         allow_credentials=True,
         allow_methods=["*"],

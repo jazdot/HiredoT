@@ -5,13 +5,14 @@ import { Button, Card } from "../../components/ui";
 import { Moon, Sun } from "lucide-react";
 
 export function AuthPage() {
-  const { login, register } = useAuth();
+  const { login, register, registrationMode } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<"candidate" | "employer">("candidate");
+  const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -23,7 +24,7 @@ export function AuthPage() {
       if (mode === "login") {
         await login(email, password);
       } else {
-        await register(email, password, fullName, role);
+        await register(email, password, fullName, role, inviteCode);
       }
     } catch (err) {
       setError((err as Error).message);
@@ -108,6 +109,19 @@ export function AuthPage() {
                   ))}
                 </div>
               </div>
+              {registrationMode === "invite_only" && (
+                <div>
+                  <label className="block text-xs font-medium text-inkSecondary mb-1">
+                    Invite Code <span className="text-inkMuted font-normal">(invite-only preview)</span>
+                  </label>
+                  <input
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    placeholder="Enter invite code"
+                    className="w-full px-3 py-2 text-sm font-mono bg-canvas border border-borderStrong rounded-md text-inkPrimary focus:outline-none focus:ring-2 focus:ring-gold/50"
+                  />
+                </div>
+              )}
             </>
           )}
 

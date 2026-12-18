@@ -82,12 +82,20 @@ async function rawRequest<T>(
 
 export const api = {
   // Auth
-  session: () => rawRequest<{ authenticated: boolean; user: UserDTO | null }>("/api/v1/auth/session"),
+  session: () =>
+    rawRequest<{ authenticated: boolean; user: UserDTO | null; registration_mode?: "invite_only" | "open" }>(
+      "/api/v1/auth/session"
+    ),
   me: () => rawRequest<UserDTO>("/api/v1/auth/me"),
   login: (body: { email: string; password: string }) =>
     rawRequest<AuthTokenResponseDTO>("/api/v1/auth/login", { method: "POST", body: JSON.stringify(body) }),
-  register: (body: { email: string; password: string; full_name: string; role: "candidate" | "employer" }) =>
-    rawRequest<AuthTokenResponseDTO>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  register: (body: {
+    email: string;
+    password: string;
+    full_name: string;
+    role: "candidate" | "employer";
+    invite_code?: string;
+  }) => rawRequest<AuthTokenResponseDTO>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(body) }),
   logout: () => rawRequest<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
   updateMe: (body: Partial<UserDTO>) =>
     rawRequest<UserDTO>("/api/v1/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
@@ -193,14 +201,32 @@ export const api = {
       if (st.status === "failed") throw new ApiError(502, st.error || "Draft generation failed");
     }
   },
-  gambitPitch: (body: { company_id: string; signals_text: string; use_deep?: boolean }) =>
-    rawRequest<{
+  gambitPitch: async (body: { company_id: string; signals_text: string; use_deep?: boolean }) => {
+    type GambitRes = {
       subject: string;
       body: string;
       target_role_hypothesis: string;
       grounded_proof_points: string[];
       model_used?: string;
-    }>("/api/v1/evaluations/gambit-pitch", { method: "POST", body: JSON.stringify(body) }),
+    };
+    const initResp = await rawRequest<
+      GambitRes | { task_id: string; status: string; stage: string; poll_url: string }
+    >("/api/v1/evaluations/gambit-pitch?async_mode=true", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (!("task_id" in initResp)) return initResp;
+    while (true) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const st = await rawRequest<{
+        status: string;
+        pitch?: GambitRes | null;
+        error?: string | null;
+      }>(initResp.poll_url);
+      if (st.status === "completed" && st.pitch) return st.pitch;
+      if (st.status === "failed") throw new ApiError(502, st.error || "Gambit draft failed");
+    }
+  },
 
   // Profile & STAR Stories
   getProfile: () => rawRequest<CandidateProfileDTO>("/api/v1/profile"),

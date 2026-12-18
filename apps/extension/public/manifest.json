@@ -1,10 +1,22 @@
 {
   "manifest_version": 3,
-  "name": "HiredoT — Hired On Time",
+  "name": "HiredoT \u2014 Hired On Time",
   "version": "0.1.0",
   "description": "1-click raw job capture and human-in-the-loop autofill (strictly stops before Submit).",
-  "permissions": ["activeTab", "tabs", "storage", "scripting", "sidePanel"],
-  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "http://*/*", "https://*/*"],
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "storage",
+    "scripting",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://hiredot.jazdot.com/*",
+    "http://*/*",
+    "https://*/*"
+  ],
   "icons": {
     "32": "icons/icon32.png",
     "64": "icons/icon64.png",
@@ -32,7 +44,9 @@
         "*://jobs.ashbyhq.com/*",
         "*://*.myworkdayjobs.com/*"
       ],
-      "js": ["content.js"]
+      "js": [
+        "content.js"
+      ]
     }
   ]
 }

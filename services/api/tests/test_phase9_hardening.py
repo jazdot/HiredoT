@@ -42,7 +42,9 @@ async def test_session_endpoint_and_direct_ats_pill_and_ssrf(
     # Unauthenticated /session returns 200 authenticated=false (no 401 console error)
     unauth = await client.get("/api/v1/auth/session")
     assert unauth.status_code == 200
-    assert unauth.json() == {"authenticated": False, "user": None}
+    assert unauth.json()["authenticated"] is False
+    assert unauth.json()["user"] is None
+    assert unauth.json()["registration_mode"] in ("open", "invite_only")
 
     reg = await client.post(
         "/api/v1/auth/register",
@@ -421,3 +423,140 @@ async def test_iter2_1_stretch_calibration_and_injection_withholding(
         assert ev.recommendation == "skip"
         assert ev.blocks_json["sub_scores_withheld"] is True
         assert max(ev.blocks_json["sub_scores"].values()) <= 2
+
+
+async def test_phase10_invite_gate_lab_llm_allowlist_and_cf_client_ip(
+    client: AsyncClient, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+    from uuid import UUID
+    from fastapi import Request
+    from app.ai.llm_router import is_email_allowed_for_lab_llm, resolve_user_llm_config
+    from app.core.config import get_settings
+    from app.core.database import get_session_factory
+    from app.core.rate_limit import extract_client_ip
+
+    # 1. Trusted proxy CF-Connecting-IP extraction & spoof rejection
+    def make_req(peer_ip: str, headers: dict[str, str]) -> Request:
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/auth/login",
+            "client": (peer_ip, 12345),
+            "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        }
+        return Request(scope)
+
+    # Loopback / Docker peer honors CF-Connecting-IP
+    assert extract_client_ip(make_req("127.0.0.1", {"CF-Connecting-IP": "198.51.100.42"})) == "198.51.100.42"
+    assert extract_client_ip(make_req("172.18.0.4", {"CF-Connecting-IP": "2001:db8::1"})) == "2001:db8::1"
+    # Direct untrusted public peer ignores spoofed CF-Connecting-IP / X-Forwarded-For
+    assert (
+        extract_client_ip(
+            make_req(
+                "203.0.113.77",
+                {"CF-Connecting-IP": "1.2.3.4", "X-Forwarded-For": "5.6.7.8"},
+            )
+        )
+        == "203.0.113.77"
+    )
+
+    # 2. Option A invite-only registration gate
+    monkeypatch.setenv("ALLOW_PUBLIC_REGISTRATION", "false")
+    monkeypatch.setenv("REGISTRATION_INVITE_CODES", "HDT-INVITE-ALPHA,HDT-INVITE-BETA")
+    get_settings.cache_clear()
+    try:
+        sess = await client.get("/api/v1/auth/session")
+        assert sess.status_code == 200
+        assert sess.json()["registration_mode"] == "invite_only"
+
+        blocked_no_code = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "nono@example.com", "password": "StrongPassword123!", "full_name": "Blocked User"},
+        )
+        assert blocked_no_code.status_code == 403
+        assert "invite-only" in blocked_no_code.json()["detail"].lower()
+
+        blocked_bad_code = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "badcode@example.com",
+                "password": "StrongPassword123!",
+                "full_name": "Bad Invite",
+                "invite_code": "WRONG-CODE",
+            },
+        )
+        assert blocked_bad_code.status_code == 403
+
+        allowed = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "vip@example.com",
+                "password": "StrongPassword123!",
+                "full_name": "VIP User",
+                "invite_code": "HDT-INVITE-BETA",
+            },
+        )
+        assert allowed.status_code == 201
+        vip_tok = allowed.json()["access_token"]
+        vip_uid = UUID(allowed.json()["user"]["id"])
+
+        # 3. LAB_LLM_ALLOWED_EMAILS gate
+        monkeypatch.setenv("ALLOW_PUBLIC_REGISTRATION", "true")
+        monkeypatch.setenv("LAB_LLM_ALLOWED_EMAILS", "vip@example.com")
+        get_settings.cache_clear()
+
+        pub_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "public-user@example.com", "password": "StrongPassword123!", "full_name": "Public User"},
+        )
+        assert pub_reg.status_code == 201
+        pub_tok = pub_reg.json()["access_token"]
+        pub_uid = UUID(pub_reg.json()["user"]["id"])
+
+        assert is_email_allowed_for_lab_llm("vip@example.com") is True
+        assert is_email_allowed_for_lab_llm("public-user@example.com") is False
+
+        async with get_session_factory()() as db:
+            vip_cfg = await resolve_user_llm_config(db, vip_uid)
+            assert vip_cfg.provider == "openai_compatible"
+            pub_cfg = await resolve_user_llm_config(db, pub_uid)
+            assert pub_cfg.provider == "deterministic"
+            assert pub_cfg.model_fast == "deterministic_fallback"
+
+        # Non-allowlisted user attempting empty-key openai_compatible still falls back to deterministic
+        await client.put(
+            "/api/v1/ai-settings/configs",
+            headers={"Authorization": f"Bearer {pub_tok}"},
+            json={
+                "provider": "openai_compatible",
+                "model_fast": "hiredot-fast",
+                "model_deep": "hiredot-deep",
+                "embedding_model": "gte-modernbert-base",
+                "monthly_budget_usd": 10,
+                "is_active": True,
+            },
+        )
+        async with get_session_factory()() as db:
+            blocked_cfg = await resolve_user_llm_config(db, pub_uid)
+            assert blocked_cfg.provider == "deterministic"
+
+        # Non-allowlisted user supplying their OWN BYOK key + provider is permitted cleanly
+        await client.put(
+            "/api/v1/ai-settings/configs",
+            headers={"Authorization": f"Bearer {pub_tok}"},
+            json={
+                "provider": "openai",
+                "model_fast": "gpt-4o-mini",
+                "model_deep": "gpt-4o",
+                "embedding_model": "text-embedding-3-small",
+                "api_key": "sk-user-byok-123456",
+                "monthly_budget_usd": 15,
+                "is_active": True,
+            },
+        )
+        async with get_session_factory()() as db:
+            byok_cfg = await resolve_user_llm_config(db, pub_uid)
+            assert byok_cfg.provider == "openai" and byok_cfg.api_key == "sk-user-byok-123456"
+    finally:
+        get_settings.cache_clear()

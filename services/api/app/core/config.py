@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     fernet_encryption_key: str = ""
     cookie_secure: bool = False
 
+    # Option A (private/invite-only) vs Option B (public) access & shared-LLM guardrails
+    allow_public_registration: bool = False
+    registration_invite_codes: str = ""
+    lab_llm_allowed_emails: str = ""
+    cors_origins: str = ""
+    trusted_proxy_cidrs: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
     default_llm_provider: str = "openai_compatible"
     default_llm_base_url: str = "http://10.120.11.164:8000/v1"
     default_llm_api_key: str = ""
@@ -42,6 +49,24 @@ class Settings(BaseSettings):
     inbound_email_domain: str = "inbound.hiredot.app"
     inbound_webhook_secret: str = "dev-inbound-secret"
     pdf_storage_dir: str = "./storage/resumes"
+
+    def parsed_invite_codes(self) -> set[str]:
+        return {c.strip() for c in (self.registration_invite_codes or "").split(",") if c.strip()}
+
+    def parsed_lab_llm_emails(self) -> set[str]:
+        return {e.strip().lower() for e in (self.lab_llm_allowed_emails or "").split(",") if e.strip()}
+
+    def parsed_cors_origins(self) -> list[str]:
+        extra = [o.strip() for o in (self.cors_origins or "").split(",") if o.strip()]
+        origins = [
+            *extra,
+            self.app_base_url,
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:4173",
+            "http://10.120.12.12:5173",
+        ]
+        return list(dict.fromkeys([o for o in origins if o]))
 
 
 @lru_cache

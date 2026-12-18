@@ -37,12 +37,43 @@ async def list_evaluations(
 @router.post("/gambit-pitch")
 async def create_gambit_pitch(
     payload: GambitPitchRequest,
+    async_mode: bool = Query(default=False),
     user: User = Depends(require_scopes("evaluations:write")),
     db: AsyncSession = Depends(get_db),
-) -> dict:
+):
     company = await db.get(Company, payload.company_id)
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
+    if async_mode:
+        task_id = str(uuid4())
+        await set_ai_task_state(
+            task_id,
+            {
+                "task_id": task_id,
+                "user_id": str(user.id),
+                "company_id": str(company.id),
+                "status": "queued",
+                "stage": "Queued for Gambit outreach pitch...",
+                "started_at": time.time(),
+            },
+        )
+        await enqueue_ai_task(
+            "task_gambit_pitch",
+            task_id,
+            str(user.id),
+            str(company.id),
+            payload.signals_text,
+            payload.use_deep,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "task_id": task_id,
+                "status": "queued",
+                "stage": "Queued for Gambit outreach pitch...",
+                "poll_url": f"/api/v1/evaluations/tasks/{task_id}",
+            },
+        )
     return await generate_gambit_pitch(
         db,
         user_id=user.id,
@@ -68,6 +99,7 @@ async def get_evaluation_task_status(
         "stage": state.get("stage", ""),
         "elapsed_ms": elapsed_ms,
         "evaluation": state.get("evaluation"),
+        "pitch": state.get("pitch"),
         "error": state.get("error"),
     }
 

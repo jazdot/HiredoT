@@ -1,10 +1,17 @@
 """Pytest fixtures for async FastAPI and PostgreSQL integration testing."""
+import os
+
+os.environ.setdefault("ALLOW_PUBLIC_REGISTRATION", "true")
+os.environ.setdefault("COOKIE_SECURE", "false")
+os.environ.setdefault("LAB_LLM_ALLOWED_EMAILS", "")
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
+from app.core.config import get_settings
 from app.core.database import get_engine, reset_engine
-from app.core.rate_limit import close_redis
+from app.core.rate_limit import close_redis, get_redis
 from app.main import app
 
 
@@ -25,8 +32,16 @@ async def clean_state():
                 "api_keys, refresh_tokens, users RESTART IDENTITY CASCADE"
             )
         )
+    try:
+        r = get_redis()
+        keys = await r.keys("rl:*")
+        if keys:
+            await r.delete(*keys)
+    except Exception:
+        pass
     await close_redis()
     await reset_engine()
+    get_settings.cache_clear()
 
 
 @pytest.fixture
