@@ -35,20 +35,20 @@ interface NavItem {
 }
 
 const CANDIDATE_PRIMARY: NavItem[] = [
-  { to: "/cockpit", label: "Cockpit", icon: Compass },
-  { to: "/feed", label: "Feed", icon: Briefcase },
-  { to: "/pipeline", label: "Pipeline", icon: KanbanSquare },
-  { to: "/studio", label: "Studio", icon: FileText },
-  { to: "/crm", label: "CRM", icon: Building2 },
+  { to: "/cockpit", label: "Home", icon: Compass },
+  { to: "/feed", label: "Jobs", icon: Briefcase },
+  { to: "/pipeline", label: "Applications", icon: KanbanSquare },
+  { to: "/studio", label: "Resume", icon: FileText },
+  { to: "/crm", label: "Network", icon: Building2 },
 ];
 
 const CANDIDATE_SECONDARY: NavItem[] = [
-  { to: "/analytics", label: "Analytics", icon: BarChart3 },
+  { to: "/analytics", label: "Insights", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 const EMPLOYER_PRIMARY: NavItem[] = [
-  { to: "/employer/cockpit", label: "Cockpit", icon: Compass },
+  { to: "/employer/cockpit", label: "Home", icon: Compass },
   { to: "/employer/roles", label: "Roles", icon: Briefcase },
   { to: "/employer/applicants", label: "Applicants", icon: Users },
   { to: "/employer/company", label: "Company", icon: Building2 },
@@ -166,11 +166,11 @@ export function AppShell() {
     <div className="min-h-screen bg-canvas text-inkPrimary">
       <header
         data-testid="app-header"
-        className="fixed top-0 inset-x-0 z-40 h-14 bg-canvas/85 backdrop-blur-md border-b border-borderSubtle"
+        className="fixed top-0 inset-x-0 z-40 h-16 bg-canvas/85 backdrop-blur-md border-b border-borderSubtle"
       >
         <div className="h-full px-3 sm:px-5 flex items-center justify-between gap-3">
           <Link to={homePath} className="inline-flex items-center shrink-0">
-            <HiredoTLogo variant="horizontal" className="h-6 w-auto" />
+            <HiredoTLogo variant="horizontal" className="h-8 md:h-9 w-auto" />
           </Link>
 
           <div className="hidden md:flex flex-1 justify-center">
@@ -378,7 +378,7 @@ export function AppShell() {
       <aside
         aria-label="Workspace navigation"
         data-testid="desktop-dock"
-        className="hidden md:flex fixed left-3.5 top-[72px] z-30 w-[56px] flex-col items-center gap-1.5 py-2.5 px-1.5 rounded-[28px] bg-surface border border-borderSubtle shadow-[0_8px_28px_-12px_rgba(24,24,27,0.12)]"
+        className="hidden md:flex fixed left-3.5 top-[80px] z-30 w-[56px] flex-col items-center gap-1.5 py-2.5 px-1.5 rounded-[28px] bg-surface border border-borderSubtle shadow-[0_8px_28px_-12px_rgba(24,24,27,0.12)]"
       >
         {primaryItems.map((item) => (
           <div key={item.to} className="relative">
@@ -437,7 +437,7 @@ export function AppShell() {
         ))}
       </aside>
 
-      <main className="pt-14 pb-24 md:pb-10 md:pl-[82px] min-h-screen">
+      <main className="pt-16 pb-24 md:pb-10 md:pl-[82px] min-h-screen">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 pt-5">
           <Outlet />
         </div>
@@ -512,14 +512,14 @@ export function AppShell() {
                   onClick={() => navigate("/crm")}
                   className="w-full flex items-center gap-2.5 p-2.5 rounded-xl text-sm hover:bg-subtle text-left"
                 >
-                  <Building2 className="w-4 h-4 text-inkMuted" /> CRM
+                  <Building2 className="w-4 h-4 text-inkMuted" /> Network
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate("/analytics")}
                   className="w-full flex items-center gap-2.5 p-2.5 rounded-xl text-sm hover:bg-subtle text-left"
                 >
-                  <BarChart3 className="w-4 h-4 text-inkMuted" /> Analytics
+                  <BarChart3 className="w-4 h-4 text-inkMuted" /> Insights
                 </button>
               </>
             )}

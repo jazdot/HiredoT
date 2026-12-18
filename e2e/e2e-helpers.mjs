@@ -111,3 +111,26 @@ export function cleanupE2eDb() {
     // ignore best-effort cleanup error
   }
 }
+
+export async function signUpViaUi(
+  page,
+  { email, password, fullName, dob = "1994-06-15", role = "candidate", inviteCode }
+) {
+  await page.getByRole("tab", { name: "Sign Up", exact: true }).click();
+  await page.locator("#signup-email").fill(email);
+  await page.locator("#signup-invite").fill(inviteCode);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+
+  await page.locator("#signup-new-pw").fill(password);
+  await page.locator("#signup-confirm-pw").fill(password);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+
+  await page.locator("#signup-fullname").fill(fullName);
+  await page.locator("#signup-dob").fill(dob);
+  if (role === "employer") {
+    await page.getByTestId("signup-role-employer").click();
+  } else {
+    await page.getByTestId("signup-role-candidate").click();
+  }
+  await page.getByRole("button", { name: "Create Account", exact: true }).click();
+}

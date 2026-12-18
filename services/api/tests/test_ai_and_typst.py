@@ -219,3 +219,45 @@ async def test_cv_hallucination_blocked_and_valid_typst_pdf_verified(
     assert pdf_resp.status_code == 200
     assert pdf_resp.headers["content-type"] == "application/pdf"
     assert pdf_resp.content.startswith(b"%PDF-")
+
+
+@pytest.mark.asyncio
+async def test_verify_experience_identity_blocks_fabricated_company_and_title():
+    from app.pdf.typst_compiler import verify_experience_identity_grounding
+
+    master = {
+        "headline": "Senior Backend Engineer",
+        "summary": "Python FastAPI engineer.",
+        "experiences_json": [
+            {
+                "company": "Meridian Cloud",
+                "title": "Senior Backend Engineer",
+                "start_date": "2021-01",
+                "end_date": "2025-12",
+                "bullets": ["Scaled APIs by 3x."],
+            }
+        ],
+        "projects_json": [],
+    }
+    clean = {
+        "headline": "Senior Backend Engineer — Cloud APIs",
+        "experience": [{"company": "Meridian Cloud", "role": "Senior Backend Engineer", "dates": "2021-01 - 2025-12", "bullets": []}],
+        "projects": [],
+    }
+    assert verify_experience_identity_grounding(clean, master) == []
+
+    bad_company = {
+        "headline": "Senior Backend Engineer",
+        "experience": [{"company": "Meta", "role": "Senior Backend Engineer", "dates": "2021-01 - 2025-12", "bullets": []}],
+        "projects": [],
+    }
+    assert "ungrounded_company:Meta" in verify_experience_identity_grounding(bad_company, master)
+
+    bad_title = {
+        "headline": "VP Engineering",
+        "experience": [{"company": "Meridian Cloud", "role": "VP Engineering", "dates": "2021-01 - 2025-12", "bullets": []}],
+        "projects": [],
+    }
+    res_title = verify_experience_identity_grounding(bad_title, master)
+    assert "ungrounded_title:VP Engineering" in res_title
+    assert "ungrounded_headline_seniority:VP" in res_title

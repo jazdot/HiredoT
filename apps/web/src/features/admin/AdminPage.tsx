@@ -7,13 +7,21 @@ import { useAuth } from "../../context/AuthContext";
 import { HorizontalScrollStrip } from "../../components/HorizontalScrollStrip";
 import { Button, Card, PillTrack, SkeletonList } from "../../components/ui";
 
+const DURATION_PRESETS = [
+  { label: "1h", hours: 1 },
+  { label: "6h", hours: 6 },
+  { label: "24h", hours: 24 },
+  { label: "3d", hours: 72 },
+  { label: "7d", hours: 168 },
+  { label: "30d", hours: 720 },
+] as const;
+
 export function AdminPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [tab, setTab] = useState<"access" | "runner">("access");
 
   const [acLabel, setAcLabel] = useState("");
-  const [acMode, setAcMode] = useState<"temp_guest_login" | "invite_register">("temp_guest_login");
   const [acTtlHours, setAcTtlHours] = useState<number>(24);
   const [acMaxUses, setAcMaxUses] = useState<number>(1);
   const [acAllowLabLlm, setAcAllowLabLlm] = useState<boolean>(false);
@@ -41,7 +49,7 @@ export function AdminPage() {
     mutationFn: () =>
       api.createAccessCode({
         label: acLabel.trim(),
-        mode: acMode,
+        mode: "invite_register",
         ttl_hours: acTtlHours,
         max_uses: acMaxUses,
         allow_lab_llm: acAllowLabLlm,
@@ -83,7 +91,7 @@ export function AdminPage() {
           value={tab}
           onChange={setTab}
           items={[
-            { id: "access", label: "Access Directory", count: accessCodes.filter((c) => c.status === "active").length },
+            { id: "access", label: "Invite Codes", count: accessCodes.filter((c) => c.status === "active").length },
             { id: "runner", label: "Runner & Logs", count: runnerData?.runs_24h ?? 0 },
           ]}
         />
@@ -93,73 +101,71 @@ export function AdminPage() {
         <Card className="p-5 space-y-4" data-testid="admin-access-codes-card">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-gold" />
-            <h2 className="text-sm font-bold text-inkPrimary">Access Directory</h2>
+            <h2 className="text-sm font-bold text-inkPrimary">Invite Codes</h2>
           </div>
 
           <form
-            className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+            className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
               createCodeMut.mutate();
             }}
           >
-            <div className="sm:col-span-4">
-              <label className="block text-[11px] font-medium text-inkSecondary mb-1">Label</label>
-              <input
-                required
-                value={acLabel}
-                onChange={(e) => setAcLabel(e.target.value)}
-                placeholder="Recruiter Demo / Beta Invite"
-                className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <label className="block text-[11px] font-medium text-inkSecondary mb-1">Mode</label>
-              <select
-                value={acMode}
-                onChange={(e) => setAcMode(e.target.value as "temp_guest_login" | "invite_register")}
-                className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl"
-              >
-                <option value="temp_guest_login">Temporary Guest Key</option>
-                <option value="invite_register">Expiring Invite Code</option>
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-medium text-inkSecondary mb-1">TTL</label>
-              <select
-                value={acTtlHours}
-                onChange={(e) => setAcTtlHours(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono tabular-nums"
-              >
-                <option value={1}>1h</option>
-                <option value={24}>24h</option>
-                <option value={168}>7d</option>
-                <option value={720}>30d</option>
-              </select>
-            </div>
-            <div className="sm:col-span-1">
-              <label className="block text-[11px] font-medium text-inkSecondary mb-1">Uses</label>
-              <input
-                type="number"
-                min={1}
-                max={500}
-                value={acMaxUses}
-                onChange={(e) => setAcMaxUses(Number(e.target.value))}
-                className="w-full px-2.5 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono tabular-nums"
-              />
-            </div>
-            <div className="sm:col-span-2 flex items-center justify-between gap-2 pb-1">
-              <label className="flex items-center gap-1.5 text-xs text-inkSecondary cursor-pointer select-none">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div className="sm:col-span-5">
+                <label className="block text-[11px] font-medium text-inkSecondary mb-1">Label</label>
                 <input
-                  type="checkbox"
-                  checked={acAllowLabLlm}
-                  onChange={(e) => setAcAllowLabLlm(e.target.checked)}
+                  required
+                  value={acLabel}
+                  onChange={(e) => setAcLabel(e.target.value)}
+                  placeholder="Beta Invite / Cohort 1"
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl"
                 />
-                Lab LLM
-              </label>
-              <Button type="submit" size="sm" pill disabled={createCodeMut.isPending}>
-                Mint
-              </Button>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium text-inkSecondary mb-1">Max Uses</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={acMaxUses}
+                  onChange={(e) => setAcMaxUses(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-3 pb-1">
+                <label className="flex items-center gap-1.5 text-xs text-inkSecondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={acAllowLabLlm}
+                    onChange={(e) => setAcAllowLabLlm(e.target.checked)}
+                  />
+                  Allow Lab AI
+                </label>
+              </div>
+              <div className="sm:col-span-2 flex sm:justify-end">
+                <Button type="submit" size="sm" pill disabled={createCodeMut.isPending} className="w-full sm:w-auto">
+                  Mint Code
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-inkSecondary mr-1">Expires in:</span>
+              {DURATION_PRESETS.map((preset) => (
+                <button
+                  key={preset.hours}
+                  type="button"
+                  onClick={() => setAcTtlHours(preset.hours)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-mono transition-colors ${
+                    acTtlHours === preset.hours
+                      ? "bg-inkPrimary text-canvas"
+                      : "bg-subtle text-inkSecondary hover:text-inkPrimary"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
           </form>
 
@@ -191,11 +197,11 @@ export function AdminPage() {
                   <span className="font-semibold text-inkPrimary">{c.label}</span>
                   <span className="font-mono text-inkSecondary">{c.code_prefix}…</span>
                   <span className="px-2 py-0.5 rounded-full bg-subtle text-[10px] font-mono text-inkSecondary">
-                    {c.mode === "temp_guest_login" ? "guest_key" : "invite"}
+                    invite
                   </span>
                   {c.allow_lab_llm && (
                     <span className="px-2 py-0.5 rounded-full bg-goldSoft text-[10px] font-mono text-[#7A5714] dark:text-gold">
-                      Lab LLM
+                      Lab AI
                     </span>
                   )}
                 </div>
@@ -255,7 +261,7 @@ export function AdminPage() {
                   </p>
                 </Card>
                 <Card className="p-4">
-                  <p className="text-[11px] uppercase tracking-wider font-semibold text-inkMuted">Watchlists</p>
+                  <p className="text-[11px] uppercase tracking-wider font-semibold text-inkMuted">Tracked Companies</p>
                   <p className="text-2xl font-mono font-bold tabular-nums text-gold mt-1">
                     {runnerData?.watchlisted_companies ?? 0}
                   </p>

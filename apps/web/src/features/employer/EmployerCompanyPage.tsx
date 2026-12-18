@@ -60,7 +60,7 @@ export function EmployerCompanyPage() {
     <div className="space-y-5">
       <div className="flex items-center gap-2.5">
         <h1 className="text-xl font-bold text-inkPrimary">Company</h1>
-        {Boolean(ep?.on_time_sla_badge) && <TrustPill label="Verified On-Time" />}
+        {Boolean(ep?.on_time_sla_badge) && <TrustPill label="Fast Responder" />}
       </div>
 
       <JitSetupBanner moduleId="employer_pipeline" />
@@ -68,7 +68,7 @@ export function EmployerCompanyPage() {
       <Card className="p-5 max-w-2xl space-y-4">
         <div className="flex items-center gap-2">
           <Building2 className="w-4 h-4 text-inkMuted" />
-          <h2 className="text-sm font-bold text-inkPrimary">Verification &amp; Response SLA</h2>
+          <h2 className="text-sm font-bold text-inkPrimary">Verification &amp; Response Commitment</h2>
         </div>
 
         <form
@@ -128,7 +128,7 @@ export function EmployerCompanyPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1">Response SLA (days ≤ 14)</label>
+              <label className="block text-xs font-medium text-inkSecondary mb-1">Reply within (days ≤ 14)</label>
               <input
                 required
                 type="number"

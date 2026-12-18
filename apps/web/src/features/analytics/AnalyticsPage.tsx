@@ -23,7 +23,7 @@ export function AnalyticsPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-bold text-inkPrimary">Analytics</h1>
+      <h1 className="text-xl font-bold text-inkPrimary">Insights</h1>
 
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

@@ -223,14 +223,53 @@ describe("HiredoT Web App (Phase 12)", () => {
     expect(screen.getByText(/<= 2.0 \(Skip\)/i)).toBeInTheDocument();
   });
 
-  it("toggles Temporary Access Key mode on AuthPage", async () => {
+  it("renders 2-tab Sign In / Sign Up without Access Key and verifies multi-step flow", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes("/api/v1/auth/session")) {
+          return new Response(JSON.stringify({ authenticated: false, user: null, registration_mode: "invite_only" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (s.includes("/api/v1/auth/verify-invite")) {
+          return new Response(JSON.stringify({ signup_token: "tok-123", email: "new@example.com", expires_in: 900 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+      })
+    );
+
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByTestId("toggle-temp-key")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Sign Up" })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByTestId("toggle-temp-key"));
-    expect(screen.getByPlaceholderText("hdt_gst_...")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sign In with Access Key" })).toBeInTheDocument();
+    expect(screen.queryByText(/Access Key/i)).toBeNull();
+    expect(screen.queryByTestId("toggle-temp-key")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Sign Up" }));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByLabelText("Invite Code"), { target: { value: "hdt_inv_ok" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Step 1 of 2")).toBeInTheDocument();
+    });
+    expect(screen.getByText("new@example.com")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("New Password"), { target: { value: "StrongPass1!" } });
+    fireEvent.change(screen.getByLabelText("Confirm Password"), { target: { value: "StrongPass1!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Step 2 of 2")).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Full Name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Date of Birth")).toBeInTheDocument();
+    expect(screen.getByTestId("signup-role-employer")).toBeInTheDocument();
   });
 
   it("starts OnboardingFlow directly on Step 1 of 3 without redundant role step and persists Skip", async () => {
@@ -348,7 +387,7 @@ describe("HiredoT Web App (Phase 12)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Cockpit" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
     });
     expect(screen.getByText("FIRST-MOVER WINDOW")).toBeInTheDocument();
     expect(screen.getByText("Weekly Hiring Cadence")).toBeInTheDocument();

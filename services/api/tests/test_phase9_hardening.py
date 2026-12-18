@@ -679,48 +679,48 @@ async def test_phase10_1_access_codes_invite_guest_admin_and_lockout(
         )
         assert exp_reg.status_code == 403
 
-        # 3. Mint temp_guest_login (ttl=48h, allow_lab_llm=False) -> 200, role=guest, session_expires_at <= now+24h
+        # 3. Verify legacy temp_guest_login creation rejected (400) & /code-login retired (410)
         gst_res = await client.post(
             "/api/v1/admin/access-codes",
             headers=admin_hdr,
             json={"label": "Recruiter Pass", "mode": "temp_guest_login", "allow_lab_llm": False, "max_uses": 2, "ttl_hours": 48},
         )
-        assert gst_res.status_code == 201
-        gst_plain = gst_res.json()["plaintext_code"]
-        gst_id = UUID(gst_res.json()["id"])
+        assert gst_res.status_code == 400
+        gone = await client.post("/api/v1/auth/code-login", json={"code": "hdt_gst_retired"})
+        assert gone.status_code == 410
 
-        client.cookies.clear()
-        before = datetime.now(UTC)
-        g_login = await client.post("/api/v1/auth/code-login", json={"code": gst_plain})
-        assert g_login.status_code == 200
-        g_body = g_login.json()
-        assert g_body["user"]["role"] == "guest"
-        assert g_body["user"]["allow_lab_llm"] is False
-        sess_exp = datetime.fromisoformat(g_body["session_expires_at"])
-        assert sess_exp <= before + timedelta(hours=24, seconds=5)
-        assert "hiredot_access" in g_login.cookies and "hiredot_refresh" in g_login.cookies
-
-        # Guest with allow_lab_llm=False is blocked from shared lab LLM even when LAB_LLM_ALLOWED_EMAILS is empty
+        no_lab_res = await client.post(
+            "/api/v1/admin/access-codes",
+            headers=admin_hdr,
+            json={"label": "No Lab Invite", "mode": "invite_register", "allow_lab_llm": False, "max_uses": 2, "ttl_hours": 24},
+        )
+        assert no_lab_res.status_code == 201
+        no_lab_plain = no_lab_res.json()["plaintext_code"]
+        no_lab_id = UUID(no_lab_res.json()["id"])
+        r_nolab = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "nolab@example.com", "password": "StrongPassword123!", "full_name": "No Lab", "invite_code": no_lab_plain},
+        )
+        assert r_nolab.status_code == 201
         async with get_session_factory()() as db:
-            g_cfg = await resolve_user_llm_config(db, UUID(g_body["user"]["id"]))
+            g_cfg = await resolve_user_llm_config(db, UUID(r_nolab.json()["user"]["id"]))
             assert g_cfg.provider == "deterministic"
 
-        # Revoke guest code -> existing refresh token revoked (401) and subsequent code-login rejected (403)
-        rev = await client.post(f"/api/v1/admin/access-codes/{gst_id}/revoke", headers=admin_hdr)
+        rev = await client.post(f"/api/v1/admin/access-codes/{no_lab_id}/revoke", headers=admin_hdr)
         assert rev.status_code == 200 and rev.json()["status"] == "revoked"
+        reg_after_rev = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "afterrev@example.com", "password": "StrongPassword123!", "full_name": "After Rev", "invite_code": no_lab_plain},
+        )
+        assert reg_after_rev.status_code == 403
 
-        ref_after_rev = await client.post("/api/v1/auth/refresh", json={"refresh_token": g_body["refresh_token"]})
-        assert ref_after_rev.status_code == 401
-        login_after_rev = await client.post("/api/v1/auth/code-login", json={"code": gst_plain})
-        assert login_after_rev.status_code == 403
-
-        # 4. Brute-force exponential backoff lockout on /code-login from CF-Connecting-IP -> 429
+        # 4. Brute-force exponential backoff lockout on /verify-invite from CF-Connecting-IP -> 429
         client.cookies.clear()
         bf_hdr = {"CF-Connecting-IP": "198.51.100.88"}
         for _ in range(5):
-            r_bad = await client.post("/api/v1/auth/code-login", headers=bf_hdr, json={"code": "wrong-key-999"})
-            assert r_bad.status_code == 403
-        r_locked = await client.post("/api/v1/auth/code-login", headers=bf_hdr, json={"code": "wrong-key-999"})
+            r_bad = await client.post("/api/v1/auth/verify-invite", headers=bf_hdr, json={"email": "bf@example.com", "invite_code": "wrong-key-999"})
+            assert r_bad.status_code == 404
+        r_locked = await client.post("/api/v1/auth/verify-invite", headers=bf_hdr, json={"email": "bf@example.com", "invite_code": "wrong-key-999"})
         assert r_locked.status_code == 429
         assert int(r_locked.headers.get("retry-after", "0")) > 0
     finally:

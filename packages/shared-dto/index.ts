@@ -23,6 +23,7 @@ export interface UserDTO {
   preferences_json: Record<string, unknown>;
   inbound_track_alias: string;
   allow_lab_llm?: boolean;
+  date_of_birth?: string | null;
   created_at: string;
 }
 
@@ -504,7 +505,7 @@ export interface AccessCodeDTO {
   id: string;
   label: string;
   code_prefix: string;
-  mode: "invite_register" | "temp_guest_login" | string;
+  mode: "invite_register" | string;
   allow_lab_llm: boolean;
   max_uses: number;
   use_count: number;
@@ -537,4 +538,10 @@ export interface EmployerApplicantsResponseDTO {
   responded_count: number;
   sla_committed_days: number;
   items: EmployerApplicantDTO[];
+}
+
+export interface VerifyInviteResponseDTO {
+  signup_token: string;
+  email: string;
+  expires_in: number;
 }

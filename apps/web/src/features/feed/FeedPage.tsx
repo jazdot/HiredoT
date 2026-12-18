@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { JitSetupBanner } from "../../components/JitSetupBanner";
-import { BookmarkPlus, ExternalLink, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
+import { BookmarkPlus, Search, Sparkles, Trash2 } from "lucide-react";
+import { cleanDisplayName } from "../../lib/format";
 import { api } from "../../api/client";
 import type { CanonicalJobDTO } from "../../api/types";
 import {
@@ -77,11 +78,6 @@ export function FeedPage() {
     },
   });
 
-  const livenessMut = useMutation({
-    mutationFn: (jobId: string) => api.checkLiveness(jobId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
-  });
-
   const createSearchMut = useMutation({
     mutationFn: () =>
       api.createSavedSearch({
@@ -104,7 +100,7 @@ export function FeedPage() {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-xl font-bold text-inkPrimary">Feed</h1>
+          <h1 className="text-xl font-bold text-inkPrimary">Jobs</h1>
           <span className="px-2 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
             {data?.total ?? 0}
           </span>
@@ -222,7 +218,7 @@ export function FeedPage() {
           }
           description={
             strongFitOnly
-              ? "Evaluate your top Stage-1 matches in All Live to surface 4.0+ Strong Fits here."
+              ? "Check fit on your top matches in All to surface 4.0+ roles here."
               : watchlistOnly
               ? "Watch companies in CRM or switch to All Live to browse verified boards."
               : "Try clearing filters or click + Add Job in the top bar to capture a posting."
@@ -254,7 +250,7 @@ export function FeedPage() {
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-semibold text-inkPrimary">{job.title}</h2>
+                    <h2 className="text-base font-semibold text-inkPrimary">{cleanDisplayName(job.title)}</h2>
                     {job.user_eval_score !== null && (
                       <span
                         className={`px-2 py-0.5 rounded text-xs font-mono font-semibold tabular-nums ${
@@ -268,7 +264,7 @@ export function FeedPage() {
                     )}
                   </div>
                   <p className="text-xs text-inkSecondary">
-                    <span className="font-medium text-inkPrimary">{job.company.name}</span> ·{" "}
+                    <span className="font-medium text-inkPrimary">{cleanDisplayName(job.company.name)}</span> ·{" "}
                     {job.location_raw || job.location_country || "Location Flexible"}
                     {!((job.location_raw || "").toLowerCase().includes(job.work_mode.toLowerCase())) && (
                       <>
@@ -289,35 +285,20 @@ export function FeedPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => livenessMut.mutate(job.id)}
-                    title="Verify posting liveness"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </Button>
-                  <a
-                    href={job.direct_apply_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-borderStrong bg-surface text-inkPrimary hover:bg-subtle"
-                  >
-                    Apply <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <Button
-                    size="sm"
-                    variant="secondary"
+                    pill
                     disabled={Boolean(job.user_application_stage) || savePipelineMut.isPending}
                     onClick={() => savePipelineMut.mutate(job.id)}
                   >
                     <BookmarkPlus className="w-3.5 h-3.5" />
                     {job.user_application_stage ? job.user_application_stage : "Save"}
                   </Button>
-                  <Button size="sm" onClick={() => setSelectedJob(job)}>
+                  <Button size="sm" pill onClick={() => setSelectedJob(job)}>
                     <Sparkles className="w-3.5 h-3.5" />
-                    Evaluate
+                    Check Fit
                   </Button>
                 </div>
               </div>

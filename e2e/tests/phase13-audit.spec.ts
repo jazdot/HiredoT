@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { cleanupE2eDb, execProdSql, getInviteCode, promoteCanaryAdmin } from "../e2e-helpers.mjs";
+import { cleanupE2eDb, execProdSql, getInviteCode, promoteCanaryAdmin, signUpViaUi } from "../e2e-helpers.mjs";
 
 const INVITE_CODE = getInviteCode();
 
@@ -9,6 +9,8 @@ const BANNED_FLUFF = [
   "Invite-Only",
   "Market Pulse",
   "Scanner Active",
+  "Access Key",
+  "8-Block Eval",
 ];
 
 function attachCollectors(page) {
@@ -39,12 +41,12 @@ async function assertNoBannedFluff(page, label) {
   }
 }
 
-test.describe("Phase 13 — Visual Restraint, Locked Header, GSAP Hands & Strict Role Segregation", () => {
+test.describe("Phase 13 — Visual Restraint, Locked 64px Header, GSAP Hands & Strict Role Segregation", () => {
   test.afterAll(() => {
     cleanupE2eDb();
   });
 
-  test("Admin DB invariant + GSAP clock hands + locked header + zero fluff + Candidate/Employer segregation", async ({
+  test("Admin DB invariant + GSAP clock hands + locked 64px header + zero fluff + Candidate/Employer segregation", async ({
     page,
   }) => {
     expect(INVITE_CODE).toBeTruthy();
@@ -78,27 +80,29 @@ test.describe("Phase 13 — Visual Restraint, Locked Header, GSAP Hands & Strict
     const candEmail = `e2e-p13-cand-${ts}@example.com`;
     const empEmail = `e2e-p13-emp-${ts}@example.com`;
 
-    await page.getByRole("button", { name: "Invite", exact: true }).click();
-    await page.getByPlaceholder("Alex Mercer").fill("P13 Candidate");
-    await page.getByPlaceholder("hdt_inv_... or invite code").fill(INVITE_CODE);
-    await page.getByPlaceholder("alex@example.com").fill(candEmail);
-    await page.getByPlaceholder("••••••••").fill("HiredoT2026!");
-    await page.getByRole("button", { name: "Create Account" }).click();
+    await signUpViaUi(page, {
+      email: candEmail,
+      password: "HiredoT2026!",
+      fullName: "P13 Candidate",
+      dob: "1993-02-14",
+      role: "candidate",
+      inviteCode: INVITE_CODE,
+    });
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
     await page.getByTestId("skip-onboarding-btn").click();
-    await expect(page.getByRole("heading", { name: "Cockpit" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 
     const header = page.getByTestId("app-header");
     await expect(header).toBeVisible();
     const hBoxTop = await header.boundingBox();
-    expect(hBoxTop && Math.round(hBoxTop.y) === 0 && Math.round(hBoxTop.height) === 56).toBe(true);
+    expect(hBoxTop && Math.round(hBoxTop.y) === 0 && Math.round(hBoxTop.height) === 64).toBe(true);
 
     await page.goto("/feed");
-    await expect(page.getByRole("heading", { name: "Feed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
     await assertNoBannedFluff(page, "/feed");
     await page.evaluate(() => window.scrollTo(0, 600));
     const hBoxScrolled = await header.boundingBox();
-    expect(hBoxScrolled && Math.round(hBoxScrolled.y) === 0 && Math.round(hBoxScrolled.height) === 56).toBe(true);
+    expect(hBoxScrolled && Math.round(hBoxScrolled.y) === 0 && Math.round(hBoxScrolled.height) === 64).toBe(true);
 
     const stripStyle = await page.locator(".no-scrollbar").first().evaluate((el) => getComputedStyle(el).scrollbarWidth);
     expect(stripStyle).toBe("none");
@@ -132,14 +136,15 @@ test.describe("Phase 13 — Visual Restraint, Locked Header, GSAP Hands & Strict
     await page.getByTestId("account-signout-button").click();
     await expect(page).toHaveURL(/\/login/);
 
-    await page.getByRole("button", { name: "Invite", exact: true }).click();
-    await page.getByPlaceholder("Alex Mercer").fill("P13 Employer");
-    await page.getByPlaceholder("hdt_inv_... or invite code").fill(INVITE_CODE);
-    await page.getByPlaceholder("alex@example.com").fill(empEmail);
-    await page.getByPlaceholder("••••••••").fill("HiredoT2026!");
-    await page.getByRole("button", { name: "Create Account" }).click();
+    await signUpViaUi(page, {
+      email: empEmail,
+      password: "HiredoT2026!",
+      fullName: "P13 Employer",
+      dob: "1990-05-10",
+      role: "employer",
+      inviteCode: INVITE_CODE,
+    });
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
-    await page.getByTestId("switch-onboarding-role").click();
     await page.getByTestId("skip-onboarding-btn").click();
     await expect(page).toHaveURL(/\/employer\/cockpit/);
 
@@ -147,7 +152,7 @@ test.describe("Phase 13 — Visual Restraint, Locked Header, GSAP Hands & Strict
       .getByTestId("desktop-dock")
       .locator("a")
       .evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
-    expect(dockAria).toEqual(["Cockpit", "Roles", "Applicants", "Company", "Settings"]);
+    expect(dockAria).toEqual(["Home", "Roles", "Applicants", "Company", "Settings"]);
 
     expect((await page.request.get("/api/v1/applications")).status()).toBe(403);
     expect((await page.request.get("/api/v1/resumes")).status()).toBe(403);

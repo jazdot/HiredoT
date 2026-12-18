@@ -99,7 +99,7 @@ export function CrmPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-inkPrimary">CRM</h1>
+        <h1 className="text-xl font-bold text-inkPrimary">Network</h1>
 
         <div className="flex flex-wrap items-center gap-3 self-start">
           {tab === "companies" && (
@@ -120,7 +120,7 @@ export function CrmPage() {
               { id: "companies", label: "Companies" },
               { id: "contacts", label: "Contacts" },
               { id: "interviews", label: "Interviews" },
-              { id: "tasks", label: "Tasks" },
+              { id: "tasks", label: "Reminders" },
             ]}
           />
         </div>
@@ -169,7 +169,7 @@ export function CrmPage() {
                     Open Dossier
                   </Button>
                   <Button size="sm" variant="gold" onClick={() => gambitMut.mutate(c)} disabled={gambitMut.isPending}>
-                    <Sparkles className="w-3.5 h-3.5" /> {gambitMut.isPending ? "Drafting..." : "Gambit Draft"}
+                    <Sparkles className="w-3.5 h-3.5" /> {gambitMut.isPending ? "Drafting..." : "Cold Outreach"}
                   </Button>
                 </div>
               </Card>
@@ -389,13 +389,13 @@ export function CrmPage() {
         </div>
       )}
 
-      {/* Gambit Draft Modal */}
+      {/* Cold Outreach Draft Modal */}
       {gambitDraft && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setGambitDraft(null)}>
           <Card className="w-full max-w-lg p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-bold text-inkPrimary">Gambit Mode — Human-Editable Draft Only</h2>
+                <h2 className="text-sm font-bold text-inkPrimary">Cold Outreach Draft</h2>
                 {gambitDraft.model_used && (
                   <p className="text-[11px] font-mono text-inkSecondary">Model: {gambitDraft.model_used}</p>
                 )}

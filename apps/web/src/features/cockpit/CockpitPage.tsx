@@ -282,29 +282,29 @@ export function CockpitPage() {
         }
       : heroJob && heroJob.user_eval_score === null
       ? {
-          title: "Evaluate Top Stage-1 Match",
+          title: "Check Top Matched Role",
           desc: `${cleanJobTitle(heroJob.title)} at ${heroJob.company.name} hasn't been scored yet.`,
-          cta: "Run 8-Block Eval",
+          cta: "Check Fit",
           route: `/feed?job=${heroJob.id}`,
         }
       : nextSetupItem
       ? {
           title: `Complete ${nextSetupItem.label}`,
-          desc: "Boost profile readiness for sharper Stage-1 ranking & PDF export.",
+          desc: "Complete your profile for sharper job matching and PDF resumes.",
           cta: "Configure Now",
           route: nextSetupItem.target_route,
         }
       : {
-          title: "Tailor Grounded Typst CV",
+          title: "Tailor Your Resume",
           desc: "Your readiness & pipeline signals are synced and ready for execution.",
-          cta: "Open Studio",
+          cta: "Open Resume",
           route: "/studio",
         };
 
   return (
     <div ref={rootRef} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold text-inkPrimary">Cockpit</h1>
+        <h1 className="text-xl font-bold text-inkPrimary">Home</h1>
         {state && !state.onboarding_completed && (
           <Button size="sm" variant="gold" pill onClick={() => navigate("/onboarding")}>
             <Compass className="w-3.5 h-3.5" />
@@ -330,7 +330,7 @@ export function CockpitPage() {
             <>
               <p className="text-xs font-mono tabular-nums text-inkSecondary">
                 {heroJob.company.name} · {heroJob.work_mode} ·{" "}
-                {heroJob.user_eval_score !== null ? `Fit ${heroJob.user_eval_score.toFixed(1)}` : "Stage-1 Indexed"}
+                {heroJob.user_eval_score !== null ? `Fit ${heroJob.user_eval_score.toFixed(1)}` : "Matched"}
               </p>
               <p className="text-xs text-inkMuted truncate max-w-2xl">
                 {heroJob.trust_pills.slice(0, 3).join(" · ")}
@@ -347,17 +347,17 @@ export function CockpitPage() {
           {heroJob ? (
             <>
               <Button size="sm" variant="secondary" pill onClick={() => navigate(`/feed?job=${heroJob.id}`)}>
-                Inspect Eval
+                Check Fit
               </Button>
               <Button size="sm" pill onClick={() => navigate(`/studio?job=${heroJob.id}`)}>
                 <FileCheck2 className="w-3.5 h-3.5" />
-                <span>Tailor CV</span>
+                <span>Tailor Resume</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Button>
             </>
           ) : (
             <Button size="sm" pill onClick={() => navigate("/feed")}>
-              Open Feed
+              Browse Jobs
             </Button>
           )}
         </div>
@@ -374,7 +374,7 @@ export function CockpitPage() {
             {freshCount} Fresh &lt;2h · {followupsDue} Follow-ups Due
           </span>
           <span className="text-xs text-inkSecondary truncate">
-            {pendingTasks} pending CRM tasks · {(state?.watchlist_company_ids.length ?? 0)} watchlisted teams
+            {pendingTasks} reminders · {(state?.watchlist_company_ids.length ?? 0)} tracked companies
           </span>
         </div>
         <button
@@ -382,7 +382,7 @@ export function CockpitPage() {
           onClick={() => navigate("/feed?track=fresh_2h")}
           className="inline-flex items-center gap-1 text-xs font-semibold text-inkPrimary hover:text-gold whitespace-nowrap"
         >
-          <span>View Radar</span>
+          <span>View Updates</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>

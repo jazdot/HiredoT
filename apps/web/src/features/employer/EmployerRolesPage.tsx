@@ -80,7 +80,7 @@ export function EmployerRolesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <h1 className="text-xl font-bold text-inkPrimary">Roles</h1>
-          {Boolean(ep?.on_time_sla_badge) && <TrustPill label="Verified On-Time" />}
+          {Boolean(ep?.on_time_sla_badge) && <TrustPill label="Fast Responder" />}
           <span className="px-2 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
             {jobs.length}
           </span>

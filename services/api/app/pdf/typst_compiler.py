@@ -53,6 +53,82 @@ class TailoredResumeContent(BaseModel):
     projects: list[TailoredProjectItem] = Field(default_factory=list)
 
 
+
+_SENIORITY_INFLATION_RE = re.compile(
+    r"\b(vp|vice president|svp|evp|chief|cto|ceo|coo|cfo|director|head of)\b",
+    re.IGNORECASE,
+)
+
+
+def _norm_identity(value: str | None) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#.\s]", " ", str(value or "").lower())).strip()
+
+
+def verify_experience_identity_grounding(
+    selected_content: dict[str, Any], master_dict: dict[str, Any]
+) -> list[str]:
+    """Deterministically block fabricated companies, role titles, mismatched pairs, projects, or executive headline inflation."""
+    violations: list[str] = []
+    master_exps = master_dict.get("experiences_json") or []
+    allowed_companies: set[str] = set()
+    allowed_roles: set[str] = set()
+    allowed_pairs: set[tuple[str, str]] = set()
+    for e in master_exps:
+        if not isinstance(e, dict):
+            continue
+        c = _norm_identity(e.get("company"))
+        r = _norm_identity(e.get("title") or e.get("role"))
+        if c:
+            allowed_companies.add(c)
+        if r:
+            allowed_roles.add(r)
+        if c and r:
+            allowed_pairs.add((c, r))
+
+    for exp in selected_content.get("experience") or []:
+        if not isinstance(exp, dict):
+            continue
+        raw_c = str(exp.get("company") or "").strip()
+        raw_r = str(exp.get("role") or exp.get("title") or "").strip()
+        nc = _norm_identity(raw_c)
+        nr = _norm_identity(raw_r)
+        if nc and nc not in allowed_companies:
+            violations.append(f"ungrounded_company:{raw_c}")
+        if nr and nr not in allowed_roles:
+            violations.append(f"ungrounded_title:{raw_r}")
+        if nc in allowed_companies and nr in allowed_roles and (nc, nr) not in allowed_pairs:
+            violations.append(f"mismatched_company_title:{raw_r}@{raw_c}")
+
+    master_projs = master_dict.get("projects_json") or []
+    allowed_projs = {
+        _norm_identity(p.get("name") or p.get("title"))
+        for p in master_projs
+        if isinstance(p, dict) and (p.get("name") or p.get("title"))
+    }
+    for proj in selected_content.get("projects") or []:
+        if not isinstance(proj, dict):
+            continue
+        raw_p = str(proj.get("name") or "").strip()
+        np = _norm_identity(raw_p)
+        if np and np not in allowed_projs:
+            violations.append(f"ungrounded_project:{raw_p}")
+
+    baseline_text = " ".join(
+        [
+            str(master_dict.get("headline") or ""),
+            str(master_dict.get("summary") or ""),
+            " ".join(str(e.get("title") or e.get("role") or "") for e in master_exps if isinstance(e, dict)),
+        ]
+    ).lower()
+    tailored_headline = str(selected_content.get("headline") or "")
+    for m in _SENIORITY_INFLATION_RE.finditer(tailored_headline):
+        term = m.group(0).lower()
+        if not re.search(rf"\b{re.escape(term)}\b", baseline_text):
+            violations.append(f"ungrounded_headline_seniority:{m.group(0)}")
+
+    return sorted(set(violations))
+
+
 def profile_to_master_dict(profile: CandidateProfile) -> dict[str, Any]:
     contact = dict(profile.contact_json or {})
     clinks = getattr(profile, "contact_links_json", None) or {}
@@ -338,7 +414,8 @@ async def tailor_and_verify_resume(
         selected_content = selected_obj.model_dump()
 
     verify_res = await bridge.verify_cv(selected_content, master_dict)
-    passed = bool(verify_res.get("passed"))
+    identity_violations = verify_experience_identity_grounding(selected_content, master_dict)
+    passed = bool(verify_res.get("passed")) and len(identity_violations) == 0
 
     max_ver = (
         await db.execute(
@@ -358,10 +435,11 @@ async def tailor_and_verify_resume(
         selected_content_json=selected_content,
         fact_check_passed=passed,
         fact_check_report_json={
-            "verdict": verify_res.get("verdict"),
-            "tailor_model_used": tailor_model_used,
-            "offending_claims": verify_res.get("offending_claims", []),
             **(verify_res.get("fact_report") or {}),
+            "verdict": "block" if identity_violations else verify_res.get("verdict"),
+            "tailor_model_used": tailor_model_used,
+            "offending_claims": list(verify_res.get("offending_claims", [])) + identity_violations,
+            "identity_violations": identity_violations,
         },
         structure_check_report_json=verify_res.get("structure_report") or {},
         title_check_report_json=verify_res.get("title_report") or {},

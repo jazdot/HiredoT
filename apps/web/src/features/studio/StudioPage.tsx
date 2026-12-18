@@ -30,6 +30,9 @@ export function StudioPage() {
   const [customBulletOverride, setCustomBulletOverride] = useState("");
   const [useDeepTailor, setUseDeepTailor] = useState(false);
   const [tailorProgress, setTailorProgress] = useState<{ stage: string; elapsedMs: number } | null>(null);
+  const [showProfileJson, setShowProfileJson] = useState(false);
+  const [rawProfileJson, setRawProfileJson] = useState("");
+  const [jsonErr, setJsonErr] = useState<string | null>(null);
 
   // MasterProfile form state
   const [headline, setHeadline] = useState("");
@@ -185,16 +188,16 @@ export function StudioPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-inkPrimary">Studio</h1>
+        <h1 className="text-xl font-bold text-inkPrimary">Resume</h1>
 
         <PillTrack
           size="sm"
           value={tab}
           onChange={setTab}
           items={[
-            { id: "tailor", label: "CV Tailor & Diff" },
-            { id: "profile", label: "MasterProfile" },
-            { id: "stories", label: "STAR Bank" },
+            { id: "tailor", label: "Tailor Resume" },
+            { id: "profile", label: "Your Profile" },
+            { id: "stories", label: "Interview Stories" },
           ]}
         />
       </div>
@@ -203,10 +206,71 @@ export function StudioPage() {
 
       {tab === "profile" && (
         <Card className="p-4 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-inkPrimary">Structured MasterProfile JSON</h2>
-            <OptimisticIndicator active={saveProfileMut.isPending} label="Updating embedding..." />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-inkPrimary">Your Profile</h2>
+            <div className="flex items-center gap-3">
+              <OptimisticIndicator active={saveProfileMut.isPending} label="Saving profile..." />
+              <button
+                type="button"
+                data-testid="toggle-profile-json"
+                onClick={() => {
+                  if (!showProfileJson) {
+                    setRawProfileJson(
+                      JSON.stringify(
+                        {
+                          headline,
+                          summary,
+                          years_experience: Number(yearsExp) || 0,
+                          skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
+                          experiences,
+                        },
+                        null,
+                        2
+                      )
+                    );
+                    setJsonErr(null);
+                  }
+                  setShowProfileJson((v) => !v);
+                }}
+                className="text-xs font-mono text-inkSecondary hover:text-inkPrimary underline"
+              >
+                {showProfileJson ? "Back to Visual Builder" : "Advanced · Edit JSON"}
+              </button>
+            </div>
           </div>
+          {showProfileJson && (
+            <div className="space-y-2 p-3 rounded-xl bg-canvas border border-borderSubtle">
+              <textarea
+                rows={10}
+                value={rawProfileJson}
+                onChange={(e) => setRawProfileJson(e.target.value)}
+                className="w-full p-2.5 font-mono text-xs bg-surface border border-borderStrong rounded-lg"
+              />
+              {jsonErr && <p className="text-xs text-statusDanger">{jsonErr}</p>}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                pill
+                onClick={() => {
+                  try {
+                    const parsed = JSON.parse(rawProfileJson);
+                    if (typeof parsed.headline === "string") setHeadline(parsed.headline);
+                    if (typeof parsed.summary === "string") setSummary(parsed.summary);
+                    if (parsed.years_experience !== undefined) setYearsExp(String(parsed.years_experience));
+                    if (Array.isArray(parsed.skills)) setSkillsText(parsed.skills.join(", "));
+                    if (Array.isArray(parsed.experiences)) setExperiences(parsed.experiences);
+                    setJsonErr(null);
+                    setShowProfileJson(false);
+                  } catch (e) {
+                    setJsonErr((e as Error).message);
+                  }
+                }}
+              >
+                Apply JSON
+              </Button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-inkSecondary mb-1">Headline</label>
@@ -331,10 +395,10 @@ export function StudioPage() {
 
           <div className="flex items-center justify-between pt-2">
             {saveProfileMut.isSuccess && (
-              <span className="text-xs text-statusLive">MasterProfile saved &amp; vector refreshed.</span>
+              <span className="text-xs text-statusLive">Profile saved.</span>
             )}
             <Button onClick={() => saveProfileMut.mutate()} disabled={saveProfileMut.isPending}>
-              Save MasterProfile
+              Save Profile
             </Button>
           </div>
         </Card>
@@ -373,7 +437,7 @@ export function StudioPage() {
                   checked={customJsonMode}
                   onChange={(e) => setCustomJsonMode(e.target.checked)}
                 />
-                Test Custom Edit / Fact Gate
+                Test Custom Edit
               </label>
 
               <Button onClick={() => tailorMut.mutate()} disabled={tailorMut.isPending}>
@@ -382,7 +446,7 @@ export function StudioPage() {
                   ? tailorProgress
                     ? `${Math.round(tailorProgress.elapsedMs / 1000)}s · Tailoring...`
                     : "Verifying & Compiling..."
-                  : "Tailor, Verify & Compile PDF"}
+                  : "Tailor Resume & Export PDF"}
               </Button>
             </div>
 
@@ -411,7 +475,7 @@ export function StudioPage() {
           {!activeResume ? (
             <EmptyState
               title="No tailored resume yet"
-              description="Fill your MasterProfile and click Tailor, Verify & Compile PDF above."
+              description="Fill your MasterProfile and click Tailor Resume & Export PDF above."
             />
           ) : (
             <div className="space-y-4">
@@ -432,8 +496,8 @@ export function StudioPage() {
                   <div>
                     <p className="text-sm font-bold text-inkPrimary">
                       {activeResume.fact_check_passed
-                        ? "Fact Verification Gate PASSED · Typst ATS PDF Ready"
-                        : "PDF EXPORT BLOCKED — Ungrounded Claims Detected"}
+                        ? "Accuracy Check Passed · PDF Ready"
+                        : "Needs Review — Unverified Claims Blocked"}
                     </p>
                     <p className="text-xs text-inkSecondary font-mono tabular-nums">
                       Version v{activeResume.version} · ATS Readability:{" "}
@@ -464,7 +528,7 @@ export function StudioPage() {
                 <Card className="p-4 space-y-2">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-inkPrimary">
-                      Live Typst ATS PDF Preview
+                      PDF Preview
                     </h3>
                     <span className="text-[11px] font-mono tabular-nums text-statusLive">
                       pypdf parse: {activeResume.ats_parse_score}%
@@ -499,7 +563,7 @@ export function StudioPage() {
 
                 <Card className="p-4 space-y-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-inkPrimary">
-                    Tailored Candidate Output &amp; Fact-Gate Diff
+                    Tailored Output &amp; Accuracy Check
                   </h3>
                   {(activeResume.fact_check_report_json?.offending_claims || []).length > 0 && (
                     <div className="p-2.5 rounded bg-statusDanger/10 border border-statusDanger/40 space-y-1">
@@ -541,7 +605,7 @@ export function StudioPage() {
       {tab === "stories" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <Card className="p-4 space-y-3">
-            <h2 className="text-sm font-bold text-inkPrimary">Add STAR Proof Story</h2>
+            <h2 className="text-sm font-bold text-inkPrimary">Add Interview Story</h2>
             <form
               className="space-y-2.5"
               onSubmit={(e) => {
@@ -603,7 +667,7 @@ export function StudioPage() {
           <div className="lg:col-span-2 space-y-3">
             {stories.length === 0 ? (
               <EmptyState
-                title="No STAR stories recorded"
+                title="No interview stories yet"
                 description="Add behavioral stories grounded in your MasterProfile for interview prep."
               />
             ) : (

@@ -14,17 +14,17 @@ interface CommandItem {
 }
 
 const CANDIDATE_COMMANDS: CommandItem[] = [
-  { id: "cockpit", label: "Cockpit", category: "Workspace", path: "/cockpit", keywords: "home dashboard overview" },
-  { id: "feed", label: "Feed", category: "Workspace", path: "/feed", keywords: "jobs search discovery fresh 2h" },
-  { id: "pipeline", label: "Pipeline", category: "Workspace", path: "/pipeline", keywords: "kanban applications stages" },
-  { id: "studio", label: "Studio", category: "Workspace", path: "/studio", keywords: "resume cv typst star profile" },
-  { id: "crm", label: "CRM", category: "Workspace", path: "/crm", keywords: "companies contacts interviews tasks" },
-  { id: "analytics", label: "Analytics", category: "Workspace", path: "/analytics", keywords: "funnel cost tokens rejection" },
+  { id: "cockpit", label: "Home", category: "Workspace", path: "/cockpit", keywords: "cockpit dashboard overview" },
+  { id: "feed", label: "Jobs", category: "Workspace", path: "/feed", keywords: "feed search discovery fresh 2h" },
+  { id: "pipeline", label: "Applications", category: "Workspace", path: "/pipeline", keywords: "pipeline kanban stages" },
+  { id: "studio", label: "Resume", category: "Workspace", path: "/studio", keywords: "studio cv typst stories profile" },
+  { id: "crm", label: "Network", category: "Workspace", path: "/crm", keywords: "crm companies contacts interviews reminders" },
+  { id: "analytics", label: "Insights", category: "Workspace", path: "/analytics", keywords: "analytics funnel cost tokens" },
   { id: "settings", label: "Settings", category: "Account", path: "/settings", keywords: "byok email imap api keys" },
 ];
 
 const EMPLOYER_COMMANDS: CommandItem[] = [
-  { id: "emp-cockpit", label: "Employer Cockpit", category: "Workspace", path: "/employer/cockpit", keywords: "home sla overview" },
+  { id: "emp-cockpit", label: "Home", category: "Workspace", path: "/employer/cockpit", keywords: "home sla overview" },
   { id: "emp-roles", label: "Roles", category: "Workspace", path: "/employer/roles", keywords: "post direct job ats sync" },
   { id: "emp-applicants", label: "Applicants", category: "Workspace", path: "/employer/applicants", keywords: "candidates stages sla" },
   { id: "emp-company", label: "Company & SLA", category: "Workspace", path: "/employer/company", keywords: "domain verification pledge" },

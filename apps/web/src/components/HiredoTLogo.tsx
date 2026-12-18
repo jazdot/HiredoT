@@ -81,8 +81,8 @@ export function HiredoTLogo({
         if (briefcaseRef.current) {
           gsap.fromTo(
             briefcaseRef.current,
-            { y: 6, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.45, ease: "power2.out" }
+            { y: 5, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.42, ease: "power2.out" }
           );
         }
         if (minuteHandRef.current) {
@@ -224,7 +224,7 @@ export function HiredoTLogo({
     return (
       <svg
         ref={rootRef}
-        viewBox="0 0 100 100"
+        viewBox="10 12 80 76"
         role="img"
         aria-label="HiredoT"
         data-testid="hiredot-logo-mark"
@@ -239,23 +239,23 @@ export function HiredoTLogo({
     return (
       <svg
         ref={rootRef}
-        viewBox="0 0 270 224"
+        viewBox="18 10 234 196"
         role="img"
         aria-label="HiredoT — Hired On Time"
         data-testid="hiredot-logo-stacked"
         className={className}
       >
-        <svg x="76" y="14" width="118" height="118" viewBox="0 0 100 100">
+        <svg x="78" y="14" width="114" height="108" viewBox="10 12 80 76">
           {chronoInner}
         </svg>
         <g ref={wordmarkRef}>
           <text
             x="135"
-            y="174"
+            y="168"
             fill={inkPrimary}
             textAnchor="middle"
             fontFamily="'Plus Jakarta Sans', 'Inter', system-ui, sans-serif"
-            fontSize="42"
+            fontSize="44"
             fontWeight="800"
             letterSpacing="-1.2"
           >
@@ -265,13 +265,13 @@ export function HiredoTLogo({
           </text>
           <text
             x="135"
-            y="200"
+            y="196"
             fill={inkPrimary}
             textAnchor="middle"
             fontFamily="'JetBrains Mono', monospace"
-            fontSize="12.5"
+            fontSize="13.5"
             fontWeight="600"
-            letterSpacing="3.2"
+            letterSpacing="3.4"
           >
             <tspan fill={inkPrimary}>HIRED </tspan>
             <tspan fill={inkMuted}>ON </tspan>
@@ -282,25 +282,26 @@ export function HiredoTLogo({
     );
   }
 
+  // Tightly cropped horizontal lockup (~92% mark height fill)
   return (
     <svg
       ref={rootRef}
-      viewBox="0 0 380 124"
+      viewBox="10 12 362 84"
       role="img"
       aria-label="HiredoT — Hired On Time"
       data-testid="hiredot-logo-horizontal"
       className={className}
     >
-      <svg x="14" y="16" width="92" height="92" viewBox="0 0 100 100">
+      <svg x="12" y="15" width="84" height="78" viewBox="10 12 80 76">
         {chronoInner}
       </svg>
       <g ref={wordmarkRef}>
         <text
-          x="120"
-          y="65"
+          x="108"
+          y="63"
           fill={inkPrimary}
           fontFamily="'Plus Jakarta Sans', 'Inter', system-ui, sans-serif"
-          fontSize="44"
+          fontSize="50"
           fontWeight="800"
           letterSpacing="-1.2"
         >
@@ -309,13 +310,13 @@ export function HiredoTLogo({
           <tspan fill={accentGold}>T</tspan>
         </text>
         <text
-          x="122"
-          y="91"
+          x="110"
+          y="87"
           fill={inkPrimary}
           fontFamily="'JetBrains Mono', monospace"
-          fontSize="13.5"
+          fontSize="15"
           fontWeight="600"
-          letterSpacing="3.4"
+          letterSpacing="3.6"
         >
           <tspan fill={inkPrimary}>HIRED </tspan>
           <tspan fill={inkMuted}>ON </tspan>

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { cleanupE2eDb, getInviteCode } from "../e2e-helpers.mjs";
+import { cleanupE2eDb, getInviteCode, signUpViaUi } from "../e2e-helpers.mjs";
 
 const INVITE_CODE = getInviteCode();
 
@@ -14,7 +14,7 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     cleanupE2eDb();
   });
 
-  test("Login dark-mode SVG ink, pull-cord at 980px & 1440px, single-line tabs on 390px, and zero top-bar glitch", async ({
+  test("Login dark-mode SVG ink, 2 equal tabs on 390px, pull-cord & hidden desktop theme button at 980px & 1440px", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -23,27 +23,28 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     });
     page.on("pageerror", (e) => errors.push(e.message));
 
-    // 1. 390px mobile: single-line tabs & non-colliding theme button
+    // 1. 390px mobile: 2 single-line tabs & visible non-colliding mobile theme button
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/login");
     await expect(page.getByTestId("hiredot-logo-stacked")).toBeVisible();
 
-    const tabHeights = await page.locator('[data-testid="login-tabs"] button').evaluateAll((btns) =>
-      btns.map((b) => b.getBoundingClientRect().height)
-    );
-    expect(tabHeights.length).toBe(3);
+    const tabs = page.getByRole("tab");
+    expect(await tabs.count()).toBe(2);
+    const tabHeights = await tabs.evaluateAll((btns) => btns.map((b) => b.getBoundingClientRect().height));
     for (const h of tabHeights) {
       expect(h, `Login tab wrapped onto >1 line (height=${h})`).toBeLessThanOrEqual(44);
     }
 
-    const themeBtnBox = await page.getByLabel("Toggle theme", { exact: true }).boundingBox();
+    const mobileToggle = page.getByTestId("mobile-theme-toggle");
+    await expect(mobileToggle).toBeVisible();
+    const themeBtnBox = await mobileToggle.boundingBox();
     const logoBox = await page.getByTestId("hiredot-logo-stacked").boundingBox();
     expect(themeBtnBox).toBeTruthy();
     expect(logoBox).toBeTruthy();
     expect(themeBtnBox!.y + themeBtnBox!.height).toBeLessThanOrEqual(logoBox!.y + 4);
 
     // Toggle dark mode on mobile and verify inline SVG fills switched from #18181B -> #F4F1EA
-    await page.getByLabel("Toggle theme", { exact: true }).click();
+    await mobileToggle.click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     const darkLogoColors = await page.getByTestId("hiredot-logo-stacked").evaluate((svg) => {
       const texts = Array.from(svg.querySelectorAll("text")).map((t) => t.getAttribute("fill"));
@@ -54,11 +55,12 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     expect(darkLogoColors.rects).not.toContain("#18181B");
     expect(darkLogoColors.texts).toContain("#F4F1EA");
     expect(darkLogoColors.rects).toContain("#F4F1EA");
-    await page.getByLabel("Toggle theme", { exact: true }).click();
+    await mobileToggle.click();
 
-    // 2. 980px Chrome Desktop Mode AND 1440px Desktop: Pull-Cord Desk Lamp visible & functional
+    // 2. 980px & 1440px Desktop: Pull-Cord Desk Lamp visible, top-right mobile toggle hidden
     for (const w of [980, 1440]) {
       await page.setViewportSize({ width: w, height: 900 });
+      await expect(page.getByTestId("mobile-theme-toggle")).toBeHidden();
       const cord = page.getByTestId("desk-lamp-cord");
       await expect(cord).toBeVisible();
       const box = await cord.boundingBox();
@@ -73,7 +75,7 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     expect(errors).toEqual([]);
   });
 
-  test("Distraction-free Onboarding outside AppShell, Step 1 start, zero arrow overlap, floating dock & above-the-fold feed across 390/980/1440 x Light/Dark", async ({
+  test("Distraction-free Onboarding outside AppShell, zero arrow overlap, floating dock & above-the-fold feed across 390/980/1440 x Light/Dark", async ({
     page,
   }) => {
     expect(INVITE_CODE).toBeTruthy();
@@ -88,12 +90,14 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
 
     await page.setViewportSize({ width: 980, height: 1000 });
     await page.goto("/login");
-    await page.getByRole("button", { name: "Invite", exact: true }).click();
-    await page.getByPlaceholder("Alex Mercer").fill("Phase12 Auditor");
-    await page.getByPlaceholder("hdt_inv_... or invite code").fill(INVITE_CODE);
-    await page.getByPlaceholder("alex@example.com").fill(email);
-    await page.getByPlaceholder("••••••••").fill("HiredoT2026!");
-    await page.getByRole("button", { name: "Create Account" }).click();
+    await signUpViaUi(page, {
+      email,
+      password: "HiredoT2026!",
+      fullName: "Phase12 Auditor",
+      dob: "1994-08-19",
+      role: "candidate",
+      inviteCode: INVITE_CODE,
+    });
 
     // Distraction-free Onboarding rendered OUTSIDE AppShell, starting directly at Step 1 of 3
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
@@ -119,18 +123,18 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     await nextBtn.click();
     await page.getByTestId("complete-candidate-onboarding").click();
     await expect(page.getByTestId("onboarding-launchpad")).toBeVisible({ timeout: 45000 });
-    await page.getByRole("button", { name: "Open Cockpit" }).click();
+    await page.getByRole("button", { name: "Enter HiredoT" }).click();
 
-    // Verify Bento Cockpit tiles at 1440px
+    // Verify Bento Home tiles at 1440px
     await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(page.getByRole("heading", { name: "Cockpit" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
     await expect(page.getByText("FIRST-MOVER WINDOW")).toBeVisible();
     await expect(page.getByText("Weekly Hiring Cadence")).toBeVisible();
 
-    // Verify above-the-fold Feed on 390x844 Mobile with uncompleted JIT banner
+    // Verify above-the-fold Jobs on 390x844 Mobile with uncompleted JIT banner
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: "Feed" }).click();
-    await expect(page.getByRole("heading", { name: "Feed" })).toBeVisible();
+    await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: "Jobs" }).click();
+    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
 
     const jitBanner = page.getByTestId("jit-banner-feed_comp");
     await expect(jitBanner).toBeVisible();
@@ -174,6 +178,9 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
         expect(overflowLight, `Horizontal overflow in Light at ${vp.name} ${route}`).toBe(false);
 
         if (route === "/settings") {
+          const byokDetails = page.getByTestId("byok-drawer");
+          const isOpen = await byokDetails.evaluate((el) => (el as HTMLDetailsElement).open);
+          if (!isOpen) await byokDetails.locator("summary").click();
           for (const id of [
             "byok-provider",
             "byok-budget",

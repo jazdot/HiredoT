@@ -514,7 +514,7 @@ export function OnboardingFlow({
               <div>
                 <h2 className="text-base font-bold text-inkPrimary">Target Roles &amp; Search Tempo</h2>
                 <p className="text-xs text-inkSecondary mt-1">
-                  Drives Stage-1 vector ranking, work-mode filters, and first-mover alerts.
+                  Helps prioritize matching roles, work modes, and fresh alerts.
                 </p>
               </div>
 
@@ -680,7 +680,7 @@ export function OnboardingFlow({
                           <div className="min-w-0">
                             <p className="text-xs font-bold text-inkPrimary truncate">{c.name}</p>
                             <p className="text-[11px] font-mono text-inkMuted truncate">
-                              {c.ats_provider || "Direct ATS"} {c.on_time_sla_badge ? "· On-Time SLA" : ""}
+                              {c.ats_provider || "Direct ATS"} {c.on_time_sla_badge ? "· Fast Responder" : ""}
                             </p>
                           </div>
                           {checked && <Check className="w-4 h-4 text-gold shrink-0" />}
@@ -760,7 +760,7 @@ export function OnboardingFlow({
                   </div>
                   <div className="flex flex-wrap justify-center gap-2 pt-2">
                     <Button pill onClick={() => handleLaunchNavigate("/cockpit")}>
-                      Open Cockpit
+                      Enter HiredoT
                     </Button>
                     <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/feed")}>
                       Explore Matched Feed
@@ -888,7 +888,7 @@ export function OnboardingFlow({
                   className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
                   onClick={() => setStep(3)}
                 >
-                  <span>Next: On-Time SLA Pledge</span>
+                  <span>Next: Response Commitment</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </Button>
               </div>
@@ -901,15 +901,15 @@ export function OnboardingFlow({
               {!empLaunchResult ? (
                 <>
                   <div>
-                    <h2 className="text-base font-bold text-inkPrimary">Commit to the Verified On-Time SLA</h2>
+                    <h2 className="text-base font-bold text-inkPrimary">Set Your Response Commitment</h2>
                     <p className="text-xs text-inkSecondary mt-1">
                       Teams committing to a structured candidate response window earn HiredoT&apos;s Brushed Gold trust badge.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {[
-                      { days: 7, title: "Express <= 7 Days", desc: "High-velocity response pledge" },
-                      { days: 14, title: "Verified On-Time <= 14 Days", desc: "Standard gold-badge SLA commitment" },
+                      { days: 7, title: "Reply within 7 days", desc: "High-velocity response pledge" },
+                      { days: 14, title: "Reply within 14 days", desc: "Earns the Fast Responder badge" },
                     ].map((opt) => (
                       <button
                         key={opt.days}
@@ -963,7 +963,7 @@ export function OnboardingFlow({
                   </p>
                   <div className="flex justify-center gap-2">
                     <Button pill onClick={() => handleLaunchNavigate("/employer/cockpit")}>
-                      Open Employer Cockpit
+                      Enter HiredoT
                     </Button>
                     <Button variant="secondary" pill onClick={() => handleLaunchNavigate("/employer/roles")}>
                       Manage Roles

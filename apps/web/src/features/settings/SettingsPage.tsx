@@ -1,22 +1,29 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ProfileSetupPanel } from "./ProfileSetupPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, KeyRound, LogOut, Mail, RotateCcw, Upload } from "lucide-react";
+import { ChevronDown, Download, KeyRound, LogOut, Mail, RotateCcw, Sparkles, Upload } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
+import { ProfileSetupPanel } from "./ProfileSetupPanel";
 import { Button, Card, PillTrack } from "../../components/ui";
 
 export function SettingsPage() {
-  const { user, logout, workspaceRole } = useAuth();
-  const isEmployerWorkspace = workspaceRole === "employer";
-  const canUseCandidateSync = Boolean(user && user.role !== "employer");
+  const { user, logout, workspaceRole, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") === "profile" ? "profile" : "config";
-  const qc = useQueryClient();
 
-  // BYOK LLM
+  const isEmployerWorkspace = workspaceRole === "employer";
+  const canUseCandidateSync = Boolean(user && user.role !== "employer");
+
+  const [fullName, setFullName] = useState(user?.full_name || "");
+  const [dob, setDob] = useState(user?.date_of_birth || "");
+  const [accountMsg, setAccountMsg] = useState<string | null>(null);
+  const [accountErr, setAccountErr] = useState<string | null>(null);
+
+  const [aiLane, setAiLane] = useState<"hiredot-fast" | "hiredot-deep">("hiredot-fast");
+
   const [provider, setProvider] = useState("openai_compatible");
   const [modelFast, setModelFast] = useState("hiredot-fast");
   const [modelDeep, setModelDeep] = useState("hiredot-deep");
@@ -25,20 +32,24 @@ export function SettingsPage() {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [budget, setBudget] = useState("25.00");
 
-  // API Key create
   const [newKeyName, setNewKeyName] = useState("");
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
 
-  // Inbound Email Test
   const [emSender, setEmSender] = useState("");
   const [emSubject, setEmSubject] = useState("");
   const [emBody, setEmBody] = useState("");
-
-  const [importMsg, setImportMsg] = useState<string | null>(null);
   const [imapHost, setImapHost] = useState("imap.gmail.com");
   const [imapUser, setImapUser] = useState("");
   const [imapPass, setImapPass] = useState("");
   const [imapMsg, setImapMsg] = useState<string | null>(null);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setFullName(user.full_name || "");
+      setDob(user.date_of_birth || "");
+    }
+  }, [user]);
 
   const { data: aiConfigs = [] } = useQuery({ queryKey: ["ai-configs"], queryFn: api.listAiConfigs });
   const { data: apiKeys = [] } = useQuery({ queryKey: ["api-keys"], queryFn: api.listApiKeys });
@@ -51,6 +62,44 @@ export function SettingsPage() {
     queryKey: ["imap-config"],
     queryFn: api.getImapConfig,
     enabled: canUseCandidateSync && !isEmployerWorkspace,
+  });
+  const { data: onbState } = useQuery({
+    queryKey: ["onboarding-state"],
+    queryFn: api.getOnboardingState,
+    enabled: canUseCandidateSync && !isEmployerWorkspace,
+  });
+
+  useEffect(() => {
+    const lane = onbState?.profile?.preferred_ai_lane;
+    if (lane === "hiredot-deep") setAiLane("hiredot-deep");
+    else if (lane === "hiredot-fast") setAiLane("hiredot-fast");
+  }, [onbState?.profile?.preferred_ai_lane]);
+
+  const updateAccountMut = useMutation({
+    mutationFn: () =>
+      api.updateMe({
+        full_name: fullName.trim(),
+        ...(dob ? { date_of_birth: dob } : {}),
+      }),
+    onSuccess: async () => {
+      setAccountErr(null);
+      setAccountMsg("Account details saved.");
+      await refreshUser();
+    },
+    onError: (e: Error) => {
+      setAccountMsg(null);
+      setAccountErr(e.message);
+    },
+  });
+
+  const laneMut = useMutation({
+    mutationFn: (lane: "hiredot-fast" | "hiredot-deep") =>
+      api.patchCandidateOnboarding({ preferred_ai_lane: lane }),
+    onSuccess: (_, lane) => {
+      setAiLane(lane);
+      qc.invalidateQueries({ queryKey: ["onboarding-state"] });
+      qc.invalidateQueries({ queryKey: ["profile"] });
+    },
   });
 
   const saveAiMut = useMutation({
@@ -118,7 +167,7 @@ export function SettingsPage() {
       }),
     onSuccess: () => {
       setImapPass("");
-      setImapMsg("Read-only IMAP config encrypted & saved.");
+      setImapMsg("Inbox connection encrypted and saved.");
       qc.invalidateQueries({ queryKey: ["imap-config"] });
     },
   });
@@ -146,8 +195,8 @@ export function SettingsPage() {
               setSearchParams(sp);
             }}
             items={[
-              { id: "config", label: "Configuration" },
-              { id: "profile", label: "Profile & Setup" },
+              { id: "config", label: "Account & Tools" },
+              { id: "profile", label: "Job Preferences" },
             ]}
           />
         )}
@@ -156,347 +205,302 @@ export function SettingsPage() {
       {!isEmployerWorkspace && activeTab === "profile" ? (
         <ProfileSetupPanel />
       ) : (
-        <>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* BYOK LLM */}
-        <Card className="p-4 sm:p-5 space-y-3" data-testid="byok-settings-card">
-          <h2 className="text-sm font-bold text-inkPrimary">BYOK AI Provider</h2>
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              saveAiMut.mutate();
-            }}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-4 max-w-3xl">
+          <Card className="p-5 space-y-3">
+            <h2 className="text-sm font-bold text-inkPrimary">Account &amp; Preferences</h2>
+            <form
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateAccountMut.mutate();
+              }}
+            >
               <div>
-                <label htmlFor="byok-provider" className="block text-xs font-medium text-inkSecondary mb-1">
-                  Provider
-                </label>
-                <select
-                  id="byok-provider"
-                  value={provider}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setProvider(next);
-                    if (next === "openai_compatible") {
-                      setModelFast("hiredot-fast");
-                      setModelDeep("hiredot-deep");
-                      setEmbeddingModel("gte-modernbert-base");
-                      if (!baseUrl) setBaseUrl("http://10.120.11.164:8000/v1");
-                    } else if (next === "gemini") {
-                      setModelFast("gemini-2.5-flash");
-                      setModelDeep("gemini-2.5-pro");
-                    }
-                  }}
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-                >
-                  <option value="openai_compatible">OpenAI-Compatible (Self-Hosted LLM)</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic</option>
-                  <option value="ollama">Local Ollama</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="byok-budget" className="block text-xs font-medium text-inkSecondary mb-1">
-                  Monthly Budget (USD)
-                </label>
+                <label htmlFor="acc-name" className="block text-xs font-medium text-inkSecondary mb-1">Full Name</label>
                 <input
-                  id="byok-budget"
-                  type="number"
-                  step="0.5"
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  placeholder="25.00"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono tabular-nums text-inkPrimary"
-                />
-              </div>
-              <div>
-                <label htmlFor="byok-fast" className="block text-xs font-medium text-inkSecondary mb-1">
-                  Fast Model
-                </label>
-                <input
-                  id="byok-fast"
-                  value={modelFast}
-                  onChange={(e) => setModelFast(e.target.value)}
-                  placeholder="hiredot-fast"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
-                />
-              </div>
-              <div>
-                <label htmlFor="byok-deep" className="block text-xs font-medium text-inkSecondary mb-1">
-                  Deep Model
-                </label>
-                <input
-                  id="byok-deep"
-                  value={modelDeep}
-                  onChange={(e) => setModelDeep(e.target.value)}
-                  placeholder="hiredot-deep"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
-                />
-              </div>
-              <div>
-                <label htmlFor="byok-base-url" className="block text-xs font-medium text-inkSecondary mb-1">
-                  API Base URL
-                </label>
-                <input
-                  id="byok-base-url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="http://10.120.11.164:8000/v1"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
-                />
-              </div>
-              <div>
-                <label htmlFor="byok-embed" className="block text-xs font-medium text-inkSecondary mb-1">
-                  Embedding Model
-                </label>
-                <input
-                  id="byok-embed"
-                  value={embeddingModel}
-                  onChange={(e) => setEmbeddingModel(e.target.value)}
-                  placeholder="gte-modernbert-base"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="byok-api-key" className="block text-xs font-medium text-inkSecondary mb-1">
-                API Key (Fernet Encrypted)
-              </label>
-              <input
-                id="byok-api-key"
-                type="password"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder="Leave blank to use server default"
-                className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono text-inkPrimary"
-              />
-            </div>
-            <Button type="submit" size="sm" pill>Save Active Provider</Button>
-          </form>
-          {aiConfigs.map((c) => (
-            <div key={c.id} className="text-xs p-2 rounded bg-canvas border border-borderSubtle flex justify-between">
-              <span className="font-mono">{c.provider}: {c.model_deep}</span>
-              <span className={c.is_active ? "text-statusLive font-semibold" : "text-inkSecondary"}>
-                {c.is_active ? "Active" : "Inactive"}
-              </span>
-            </div>
-          ))}
-        </Card>
-
-        {/* Scoped API Keys */}
-        <Card className="p-4 sm:p-5 space-y-3">
-          <h2 className="text-sm font-bold text-inkPrimary flex items-center gap-1.5">
-            <KeyRound className="w-4 h-4" /> Extension &amp; MCP API Keys
-          </h2>
-          <form
-            className="flex flex-col sm:flex-row gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              createKeyMut.mutate();
-            }}
-          >
-            <input
-              required
-              aria-label="API Key Name"
-              value={newKeyName}
-              onChange={(e) => setNewKeyName(e.target.value)}
-              placeholder="Chrome Extension / Claude MCP"
-              className="flex-1 min-w-0 px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
-            />
-            <Button type="submit" size="sm" pill className="whitespace-nowrap shrink-0">Create Key</Button>
-          </form>
-          {createKeyMut.isError && (
-            <p className="text-xs text-statusDanger">{(createKeyMut.error as Error).message}</p>
-          )}
-          {createdRawKey && (
-            <div className="p-2.5 rounded bg-goldSoft border border-gold/40 text-xs font-mono break-all">
-              Copy now (shown once): <strong>{createdRawKey}</strong>
-            </div>
-          )}
-          <div className="space-y-1.5">
-            {apiKeys.map((k) => (
-              <div key={k.id} className="p-2.5 rounded-xl bg-canvas border border-borderSubtle flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className="font-semibold text-inkPrimary">{k.name}</span>{" "}
-                  <span className="font-mono text-inkSecondary">{k.key_prefix}…</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteKeyMut.mutate(k.id)}
-                  className="text-statusDanger text-[11px] hover:underline"
-                >
-                  Revoke
-                </button>
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        {!isEmployerWorkspace && (
-        <>
-        {/* Email Sync */}
-        <Card className="p-4 space-y-3">
-          <h2 className="text-sm font-bold text-inkPrimary flex items-center gap-1.5">
-            <Mail className="w-4 h-4" /> Inbound Email Sync &amp; 1-Click Undo
-          </h2>
-          <div className="p-2.5 rounded bg-canvas border border-borderSubtle text-xs">
-            <span className="text-inkSecondary">Your forwarding alias: </span>
-            <code className="font-mono text-inkPrimary font-semibold">{user?.inbound_track_alias}</code>
-          </div>
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              testEmailMut.mutate();
-            }}
-          >
-            <input
-              required
-              type="email"
-              value={emSender}
-              onChange={(e) => setEmSender(e.target.value)}
-              placeholder="Sender (recruiter@company.com)"
-              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
-            />
-            <input
-              required
-              value={emSubject}
-              onChange={(e) => setEmSubject(e.target.value)}
-              placeholder="Email Subject (e.g. Interview Invitation)"
-              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
-            />
-            <textarea
-              required
-              rows={2}
-              value={emBody}
-              onChange={(e) => setEmBody(e.target.value)}
-              placeholder="Paste email body to parse..."
-              className="w-full p-2 text-xs bg-canvas border border-borderStrong rounded"
-            />
-            <Button type="submit" size="sm">Parse Inbound Email</Button>
-          </form>
-          <div className="space-y-1.5 max-h-40 overflow-y-auto">
-            {emailLogs.map((l) => (
-              <div key={l.id} className="p-2 rounded bg-canvas border border-borderSubtle flex items-center justify-between text-xs gap-2">
-                <div className="min-w-0">
-                  <p className="font-medium truncate">{l.subject}</p>
-                  <p className="text-[11px] font-mono text-inkSecondary">
-                    {l.detected_stage || "unclassified"} ({Math.round(l.confidence * 100)}%)
-                  </p>
-                </div>
-                {l.previous_stage && !l.undone_at && (
-                  <Button size="sm" variant="secondary" onClick={() => undoEmailMut.mutate(l.id)}>
-                    <RotateCcw className="w-3 h-3" /> Undo
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        {/* Optional Read-Only IMAP */}
-        <Card className="p-4 space-y-3">
-          <h2 className="text-sm font-bold text-inkPrimary">Optional Read-Only IMAP Sync</h2>
-          <p className="text-xs text-inkSecondary">
-            Connect an app password for read-only stage scanning (HiredoT never sends employer emails).
-            {imapCfg?.enabled ? ` Currently enabled for ${imapCfg.imap_username}.` : ""}
-          </p>
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              saveImapMut.mutate();
-            }}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="imap-host" className="block text-xs font-medium text-inkSecondary mb-1">IMAP Host</label>
-                <input
-                  id="imap-host"
-                  value={imapHost}
-                  onChange={(e) => setImapHost(e.target.value)}
-                  placeholder="imap.gmail.com"
-                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono"
-                />
-              </div>
-              <div>
-                <label htmlFor="imap-user" className="block text-xs font-medium text-inkSecondary mb-1">IMAP Username</label>
-                <input
-                  id="imap-user"
+                  id="acc-name"
                   required
-                  value={imapUser}
-                  onChange={(e) => setImapUser(e.target.value)}
-                  placeholder="you@gmail.com"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
                   className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl"
                 />
               </div>
+              <div>
+                <label htmlFor="acc-dob" className="block text-xs font-medium text-inkSecondary mb-1">Date of Birth</label>
+                <input
+                  id="acc-dob"
+                  type="date"
+                  value={dob}
+                  onChange={(e) => setDob(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl font-mono tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs">
+                  {accountErr && <span className="text-statusDanger">{accountErr}</span>}
+                  {accountMsg && <span className="text-statusLive">{accountMsg}</span>}
+                </div>
+                <Button type="submit" size="sm" pill disabled={updateAccountMut.isPending}>
+                  Save Account
+                </Button>
+              </div>
+            </form>
+          </Card>
+
+          {!isEmployerWorkspace && (
+            <Card className="p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-inkMuted" />
+                <h2 className="text-sm font-bold text-inkPrimary">Auto-Track Emails</h2>
+              </div>
+              <div className="p-3 rounded-xl bg-canvas border border-borderSubtle flex flex-wrap items-center justify-between gap-2 text-xs">
+                <code className="font-mono text-inkPrimary truncate">{user?.inbound_track_alias}</code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  pill
+                  onClick={() => navigator.clipboard?.writeText(user?.inbound_track_alias || "")}
+                >
+                  Copy address
+                </Button>
+              </div>
+
+              <details className="rounded-xl bg-canvas/60 border border-borderSubtle p-3 group">
+                <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
+                  <span>Connect Email Inbox (IMAP)</span>
+                  <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
+                </summary>
+                <form
+                  className="space-y-2.5 pt-3 mt-3 border-t border-borderSubtle"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveImapMut.mutate();
+                  }}
+                >
+                  <p className="text-xs text-inkSecondary">
+                    Read-only scanning for interview and status updates.
+                    {imapCfg?.enabled ? ` Connected: ${imapCfg.imap_username}.` : ""}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="imap-host" className="block text-xs font-medium text-inkSecondary mb-1">IMAP Host</label>
+                      <input id="imap-host" value={imapHost} onChange={(e) => setImapHost(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                    </div>
+                    <div>
+                      <label htmlFor="imap-user" className="block text-xs font-medium text-inkSecondary mb-1">IMAP Username</label>
+                      <input id="imap-user" required value={imapUser} onChange={(e) => setImapUser(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl" />
+                    </div>
+                  </div>
+                  <input type="password" value={imapPass} onChange={(e) => setImapPass(e.target.value)} placeholder="App Password" className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                  <Button type="submit" size="sm" variant="secondary" pill>Save Inbox</Button>
+                  {imapMsg && <p className="text-xs text-statusLive">{imapMsg}</p>}
+                </form>
+              </details>
+
+              <details className="rounded-xl bg-canvas/60 border border-borderSubtle p-3 group">
+                <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
+                  <span>Paste an email to track manually</span>
+                  <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
+                </summary>
+                <form
+                  className="space-y-2 pt-3 mt-3 border-t border-borderSubtle"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    testEmailMut.mutate();
+                  }}
+                >
+                  <input required type="email" value={emSender} onChange={(e) => setEmSender(e.target.value)} placeholder="recruiter@company.com" className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl" />
+                  <input required value={emSubject} onChange={(e) => setEmSubject(e.target.value)} placeholder="Subject (e.g. Interview Invitation)" className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl" />
+                  <textarea required rows={2} value={emBody} onChange={(e) => setEmBody(e.target.value)} placeholder="Paste email body..." className="w-full p-2.5 text-xs bg-surface border border-borderStrong rounded-xl" />
+                  <Button type="submit" size="sm" pill>Read Email</Button>
+                </form>
+                {emailLogs.length > 0 && (
+                  <div className="space-y-1.5 mt-3 max-h-36 overflow-y-auto">
+                    {emailLogs.map((l) => (
+                      <div key={l.id} className="p-2 rounded-xl bg-surface border border-borderSubtle flex items-center justify-between text-xs gap-2">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{l.subject}</p>
+                          <p className="text-[11px] font-mono text-inkSecondary">{l.detected_stage || "other"}</p>
+                        </div>
+                        {l.previous_stage && !l.undone_at && (
+                          <Button size="sm" variant="secondary" onClick={() => undoEmailMut.mutate(l.id)}>
+                            <RotateCcw className="w-3 h-3" /> Undo
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </details>
+            </Card>
+          )}
+
+          <Card className="p-5 space-y-3" data-testid="byok-settings-card">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-gold" />
+              <h2 className="text-sm font-bold text-inkPrimary">AI Preferences</h2>
             </div>
-            <input
-              type="password"
-              value={imapPass}
-              onChange={(e) => setImapPass(e.target.value)}
-              placeholder="App Password (Fernet encrypted)"
-              className="w-full px-2.5 py-1.5 text-xs bg-canvas border border-borderStrong rounded font-mono"
-            />
-            <Button type="submit" size="sm" variant="secondary">Save IMAP Config</Button>
-          </form>
-          {imapMsg && <p className="text-xs text-statusLive">{imapMsg}</p>}
-        </Card>
 
-        {/* Export / Import */}
-        <Card className="p-4 space-y-3">
-          <h2 className="text-sm font-bold text-inkPrimary">Full Data Portability (ZIP)</h2>
-          <p className="text-xs text-inkSecondary">
-            Download your MasterProfile, STAR stories, applications, contacts, and tasks or restore from backup.
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            <a
-              href="/api/v1/export/zip"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-[#18181B] text-[#F4F1EA] dark:bg-[#F4F1EA] dark:text-[#18181B]"
-            >
-              <Download className="w-3.5 h-3.5" /> Export Backup ZIP
-            </a>
-            <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-borderStrong bg-surface cursor-pointer hover:bg-subtle">
-              <Upload className="w-3.5 h-3.5" /> Import Backup ZIP
-              <input
-                type="file"
-                accept=".zip"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const res = await api.importZip(file);
-                  setImportMsg(`Restored: ${JSON.stringify(res.counts)}`);
-                  qc.invalidateQueries();
+            {!isEmployerWorkspace && (
+              <div className="grid grid-cols-2 p-1 rounded-full bg-subtle border border-borderSubtle max-w-sm">
+                <button
+                  type="button"
+                  onClick={() => laneMut.mutate("hiredot-fast")}
+                  className={`py-1.5 px-3 rounded-full text-xs font-medium transition-colors ${
+                    aiLane === "hiredot-fast" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary"
+                  }`}
+                >
+                  Standard (Fast)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => laneMut.mutate("hiredot-deep")}
+                  className={`py-1.5 px-3 rounded-full text-xs font-medium transition-colors ${
+                    aiLane === "hiredot-deep" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary"
+                  }`}
+                >
+                  Thorough (Deep)
+                </button>
+              </div>
+            )}
+
+            <details className="rounded-xl bg-canvas/60 border border-borderSubtle p-3 group" data-testid="byok-drawer">
+              <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
+                <span>Use Your Own AI Key (BYOK)</span>
+                <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
+              </summary>
+              <form
+                className="space-y-3 pt-3 mt-3 border-t border-borderSubtle"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveAiMut.mutate();
                 }}
-              />
-            </label>
-          </div>
-          {importMsg && <p className="text-xs text-statusLive font-mono">{importMsg}</p>}
-        </Card>
-        </>
-        )}
-      </div>
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="byok-provider" className="block text-xs font-medium text-inkSecondary mb-1">Provider</label>
+                    <select id="byok-provider" value={provider} onChange={(e) => setProvider(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl">
+                      <option value="openai_compatible">OpenAI-Compatible</option>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="openai">OpenAI</option>
+                      <option value="anthropic">Anthropic</option>
+                      <option value="ollama">Local Ollama</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="byok-budget" className="block text-xs font-medium text-inkSecondary mb-1">Monthly Budget (USD)</label>
+                    <input id="byok-budget" type="number" step="0.5" value={budget} onChange={(e) => setBudget(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono tabular-nums" />
+                  </div>
+                  <div>
+                    <label htmlFor="byok-fast" className="block text-xs font-medium text-inkSecondary mb-1">Fast Model</label>
+                    <input id="byok-fast" value={modelFast} onChange={(e) => setModelFast(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                  </div>
+                  <div>
+                    <label htmlFor="byok-deep" className="block text-xs font-medium text-inkSecondary mb-1">Deep Model</label>
+                    <input id="byok-deep" value={modelDeep} onChange={(e) => setModelDeep(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                  </div>
+                  <div>
+                    <label htmlFor="byok-base-url" className="block text-xs font-medium text-inkSecondary mb-1">API Base URL</label>
+                    <input id="byok-base-url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                  </div>
+                  <div>
+                    <label htmlFor="byok-embed" className="block text-xs font-medium text-inkSecondary mb-1">Embedding Model</label>
+                    <input id="byok-embed" value={embeddingModel} onChange={(e) => setEmbeddingModel(e.target.value)} className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="byok-api-key" className="block text-xs font-medium text-inkSecondary mb-1">API Key</label>
+                  <input id="byok-api-key" type="password" value={apiKeyInput} onChange={(e) => setApiKeyInput(e.target.value)} placeholder="Leave blank to use default" className="w-full px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl font-mono" />
+                </div>
+                <Button type="submit" size="sm" pill>Save AI Key</Button>
+                {aiConfigs.map((c) => (
+                  <div key={c.id} className="text-xs p-2 rounded-xl bg-surface border border-borderSubtle flex justify-between">
+                    <span className="font-mono">{c.provider}: {c.model_deep}</span>
+                    <span className={c.is_active ? "text-statusLive font-semibold" : "text-inkSecondary"}>{c.is_active ? "Active" : "Inactive"}</span>
+                  </div>
+                ))}
+              </form>
+            </details>
+          </Card>
 
-        </>
+          <Card className="p-5 space-y-3">
+            <h2 className="text-sm font-bold text-inkPrimary">Data &amp; Integrations</h2>
+            <details className="rounded-xl bg-canvas/60 border border-borderSubtle p-3 group" data-testid="developer-integrations-drawer">
+              <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
+                <span>Developer &amp; Integrations</span>
+                <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-4 pt-3 mt-3 border-t border-borderSubtle">
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-semibold text-inkPrimary flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5" /> Browser Extension &amp; API Keys
+                  </h3>
+                  <form
+                    className="flex flex-col sm:flex-row gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      createKeyMut.mutate();
+                    }}
+                  >
+                    <input required aria-label="API Key Name" value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} placeholder="Chrome Extension" className="flex-1 min-w-0 px-3 py-2 text-xs bg-surface border border-borderStrong rounded-xl" />
+                    <Button type="submit" size="sm" pill className="whitespace-nowrap shrink-0">Create Key</Button>
+                  </form>
+                  {createdRawKey && (
+                    <div className="p-2.5 rounded-xl bg-goldSoft border border-gold/40 text-xs font-mono break-all">
+                      Copy once: <strong>{createdRawKey}</strong>
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    {apiKeys.map((k) => (
+                      <div key={k.id} className="p-2.5 rounded-xl bg-surface border border-borderSubtle flex items-center justify-between text-xs gap-2">
+                        <div>
+                          <span className="font-semibold text-inkPrimary">{k.name}</span>{" "}
+                          <span className="font-mono text-inkSecondary">{k.key_prefix}…</span>
+                        </div>
+                        <button type="button" onClick={() => deleteKeyMut.mutate(k.id)} className="text-statusDanger text-[11px] hover:underline">
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {!isEmployerWorkspace && (
+                  <div className="pt-3 border-t border-borderSubtle space-y-2">
+                    <h3 className="text-xs font-semibold text-inkPrimary">Export or Restore Data (ZIP)</h3>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <a href="/api/v1/export/zip" className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-full bg-[#18181B] text-[#F4F1EA] dark:bg-[#F4F1EA] dark:text-[#18181B]">
+                        <Download className="w-3.5 h-3.5" /> Export Backup
+                      </a>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-full border border-borderStrong bg-surface cursor-pointer hover:bg-subtle">
+                        <Upload className="w-3.5 h-3.5" /> Import Backup
+                        <input
+                          type="file"
+                          accept=".zip"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const res = await api.importZip(file);
+                            setImportMsg(`Restored: ${JSON.stringify(res.counts)}`);
+                            qc.invalidateQueries();
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {importMsg && <p className="text-xs text-statusLive font-mono">{importMsg}</p>}
+                  </div>
+                )}
+              </div>
+            </details>
+          </Card>
+        </div>
       )}
 
-      <Card className="p-4 flex items-center justify-between">
+      <Card className="p-4 max-w-3xl flex items-center justify-between">
         <span className="text-xs text-inkSecondary">{user?.email}</span>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          pill
-          onClick={async () => {
-            await logout();
-            navigate("/login");
-          }}
-        >
+        <Button type="button" size="sm" variant="ghost" pill onClick={async () => { await logout(); navigate("/login"); }}>
           <LogOut className="w-3.5 h-3.5" /> Sign Out
         </Button>
       </Card>

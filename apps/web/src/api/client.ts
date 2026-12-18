@@ -34,6 +34,7 @@ import type {
   TailoredResumeDTO,
   TaskDTO,
   UserDTO,
+  VerifyInviteResponseDTO,
 } from "./types";
 
 export class ApiError extends Error {
@@ -101,17 +102,19 @@ export const api = {
   me: () => rawRequest<UserDTO>("/api/v1/auth/me"),
   login: (body: { email: string; password: string }) =>
     rawRequest<AuthTokenResponseDTO>("/api/v1/auth/login", { method: "POST", body: JSON.stringify(body) }),
-  codeLogin: (body: { code: string }) =>
-    rawRequest<AuthTokenResponseDTO>("/api/v1/auth/code-login", { method: "POST", body: JSON.stringify(body) }),
+  verifyInvite: (body: { email: string; invite_code: string }) =>
+    rawRequest<VerifyInviteResponseDTO>("/api/v1/auth/verify-invite", { method: "POST", body: JSON.stringify(body) }),
   register: (body: {
-    email: string;
+    email?: string;
+    signup_token?: string;
     password: string;
     full_name: string;
+    date_of_birth?: string;
     role: "candidate" | "employer";
     invite_code?: string;
   }) => rawRequest<AuthTokenResponseDTO>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(body) }),
   logout: () => rawRequest<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
-  updateMe: (body: Partial<UserDTO>) =>
+  updateMe: (body: Partial<UserDTO> & { date_of_birth?: string | null }) =>
     rawRequest<UserDTO>("/api/v1/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
 
   // Progressive Onboarding & Readiness
@@ -162,7 +165,7 @@ export const api = {
   listAccessCodes: () => rawRequest<AccessCodeDTO[]>("/api/v1/admin/access-codes"),
   createAccessCode: (body: {
     label: string;
-    mode: "invite_register" | "temp_guest_login";
+    mode: "invite_register";
     allow_lab_llm: boolean;
     max_uses: number;
     ttl_hours: number;

@@ -74,7 +74,7 @@ export function PipelinePage() {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-xl font-bold text-inkPrimary">Pipeline</h1>
+          <h1 className="text-xl font-bold text-inkPrimary">Applications</h1>
           <span className="px-2 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
             {apps.length}
           </span>
@@ -113,7 +113,7 @@ export function PipelinePage() {
         <ErrorState message={(error as Error).message} onRetry={() => refetch()} />
       ) : apps.length === 0 ? (
         <EmptyState
-          title="Pipeline is empty"
+          title="No applications yet"
           description="Save a role from the Live Feed or click + Add Job URL to start tracking your applications."
         />
       ) : view === "kanban" ? (

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { UserDTO } from "../api/types";
+import type { UserDTO, VerifyInviteResponseDTO } from "../api/types";
 
 interface AuthCtx {
   user: UserDTO | null;
@@ -12,14 +12,16 @@ interface AuthCtx {
   setAdminViewMode: (m: "candidate" | "employer") => void;
   workspaceRole: "candidate" | "employer";
   login: (email: string, password: string) => Promise<void>;
-  codeLogin: (code: string) => Promise<void>;
-  register: (
-    email: string,
-    password: string,
-    fullName: string,
-    role: "candidate" | "employer",
-    inviteCode?: string
-  ) => Promise<void>;
+  verifyInvite: (email: string, inviteCode: string) => Promise<VerifyInviteResponseDTO>;
+  register: (params: {
+    email?: string;
+    signup_token?: string;
+    password: string;
+    full_name: string;
+    date_of_birth?: string;
+    role: "candidate" | "employer";
+    invite_code?: string;
+  }) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -33,7 +35,7 @@ const AuthContext = createContext<AuthCtx>({
   setAdminViewMode: () => {},
   workspaceRole: "candidate",
   login: async () => {},
-  codeLogin: async () => {},
+  verifyInvite: async () => ({ signup_token: "", email: "", expires_in: 900 }),
   register: async () => {},
   logout: async () => {},
   refreshUser: async () => {},
@@ -107,30 +109,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
   };
 
-  const codeLogin = async (code: string) => {
-    qc.clear();
-    clearSessionClientState();
-    const res = await api.codeLogin({ code });
-    triggerReadySplash();
-    setUser(res.user);
+  const verifyInvite = async (email: string, inviteCode: string) => {
+    return api.verifyInvite({ email, invite_code: inviteCode });
   };
 
-  const register = async (
-    email: string,
-    password: string,
-    fullName: string,
-    role: "candidate" | "employer",
-    inviteCode?: string
-  ) => {
+  const register = async (params: {
+    email?: string;
+    signup_token?: string;
+    password: string;
+    full_name: string;
+    date_of_birth?: string;
+    role: "candidate" | "employer";
+    invite_code?: string;
+  }) => {
     qc.clear();
     clearSessionClientState();
-    const res = await api.register({
-      email,
-      password,
-      full_name: fullName,
-      role,
-      ...(inviteCode?.trim() ? { invite_code: inviteCode.trim() } : {}),
-    });
+    const res = await api.register(params);
     triggerReadySplash();
     setUser(res.user);
   };
@@ -157,7 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAdminViewMode,
         workspaceRole,
         login,
-        codeLogin,
+        verifyInvite,
         register,
         logout,
         refreshUser,

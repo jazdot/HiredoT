@@ -31,9 +31,9 @@ export function EmployerCockpitPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <h1 className="text-xl font-bold text-inkPrimary">
-            {ep?.configured ? String(ep.company_name) : "Employer Cockpit"}
+            {ep?.configured ? String(ep.company_name) : "Home"}
           </h1>
-          {Boolean(ep?.on_time_sla_badge) && <TrustPill label="Verified On-Time" />}
+          {Boolean(ep?.on_time_sla_badge) && <TrustPill label="Fast Responder" />}
         </div>
         <div className="flex items-center gap-2">
           <Link to="/employer/roles?compose=1">
@@ -62,14 +62,14 @@ export function EmployerCockpitPage() {
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-inkMuted">SLA At Risk</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-inkMuted">Needs Reply</p>
           <p
             className={`text-2xl font-mono font-bold tabular-nums mt-1.5 ${
               (applicants?.at_risk_count ?? 0) > 0 ? "text-statusDanger" : "text-gold"
             }`}
           >
             {applicants?.at_risk_count ?? 0}
-            <span className="text-xs font-normal text-inkMuted ml-1.5">/ {slaDays}d SLA</span>
+            <span className="text-xs font-normal text-inkMuted ml-1.5">/ {slaDays}d goal</span>
           </p>
         </Card>
       </div>
@@ -111,7 +111,7 @@ export function EmployerCockpitPage() {
               <div className="w-9 h-9 rounded-2xl bg-subtle flex items-center justify-center text-inkPrimary mb-2">
                 <Building2 className="w-4 h-4" />
               </div>
-              <h2 className="text-sm font-bold text-inkPrimary">Company &amp; SLA</h2>
+              <h2 className="text-sm font-bold text-inkPrimary">Company &amp; Reply Goal</h2>
               <p className="text-xs font-mono text-inkSecondary">
                 {ep?.configured ? String(ep.verified_domain) : "Setup required"}
               </p>

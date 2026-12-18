@@ -144,7 +144,7 @@ export function PillTrack<T extends string>({
 export function TrustPill({ label }: { label: string }) {
   const lower = label.toLowerCase();
   let style = "bg-subtle text-inkSecondary border-borderSubtle";
-  if (lower.includes("fresh") || lower.includes("on-time") || lower.includes("4.5") || lower.includes("watchlist")) {
+  if (lower.includes("fresh") || lower.includes("on-time") || lower.includes("fast responder") || lower.includes("4.5") || lower.includes("watchlist") || lower.includes("tracked")) {
     style = "bg-goldSoft text-[#7A5714] dark:text-gold border-gold/40 font-semibold";
   } else if (lower.includes("live") || lower.includes("direct ats") || lower.includes("replies")) {
     style = "bg-statusLive/10 text-statusLive border-statusLive/25";

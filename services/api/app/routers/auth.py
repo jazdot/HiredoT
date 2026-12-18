@@ -1,6 +1,7 @@
 """Dual-Auth endpoints (Web HttpOnly Cookies + Mobile Bearer JWT + Scoped API Keys)."""
 import logging
-from datetime import UTC, datetime, timedelta
+import re
+from datetime import UTC, date, datetime, timedelta
 import secrets
 from uuid import UUID
 
@@ -23,6 +24,8 @@ from app.core.security import (
     AuthContext,
     clear_auth_cookies,
     create_access_token,
+    create_signup_token,
+    decode_signup_token,
     get_auth_context,
     get_current_user,
     issue_refresh_token,
@@ -42,6 +45,8 @@ from app.schemas.auth import (
     TokenResponse,
     UserOut,
     UserUpdateRequest,
+    VerifyInviteRequest,
+    VerifyInviteResponse,
 )
 
 logger = logging.getLogger("uvicorn.error")
@@ -81,11 +86,11 @@ async def _lookup_and_consume_access_code(
         return None, "not_found"
     now = datetime.now(UTC)
     if ac.revoked_at is not None:
-        return None, "Access code has been revoked"
+        return None, "This invite code has been revoked."
     if ac.expires_at <= now:
-        return None, "Access code has expired"
+        return None, f"This invite code expired on {ac.expires_at.strftime('%b %d, %Y')}."
     if ac.use_count >= ac.max_uses:
-        return None, "Access code usage limit reached"
+        return None, "This invite code has reached its usage limit."
     upd = await db.execute(
         update(AccessCode)
         .where(
@@ -103,6 +108,96 @@ async def _lookup_and_consume_access_code(
     return ac, None
 
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_date_of_birth(dob: date | None) -> None:
+    if dob is None:
+        return
+    today = datetime.now(UTC).date()
+    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    if dob >= today or age < 16 or age > 100:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a valid date of birth (age 16 to 100).",
+        )
+
+
+@router.post("/verify-invite", response_model=VerifyInviteResponse)
+async def verify_invite(
+    payload: VerifyInviteRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> VerifyInviteResponse:
+    client_ip = extract_client_ip(request)
+    scope_key = f"verify_invite:{client_ip}"
+    await check_auth_backoff(scope_key)
+    await enforce_rate_limit(f"auth_verify_invite:{client_ip}", max_requests=25, window_seconds=60)
+
+    email_norm = (payload.email or "").strip().lower()
+    if not _EMAIL_RE.match(email_norm):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a valid email address.",
+        )
+
+    existing = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists. Sign in instead.",
+        )
+
+    raw_code = (payload.invite_code or "").strip()
+    if not raw_code:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter your invite code to continue.",
+        )
+
+    if _is_valid_env_invite_code(raw_code):
+        await clear_auth_failures(scope_key)
+        return VerifyInviteResponse(
+            signup_token=create_signup_token(email_norm, f"env:{sha256_hex(raw_code)}"),
+            email=email_norm,
+            expires_in=900,
+        )
+
+    ac = (
+        await db.execute(select(AccessCode).where(AccessCode.code_hash == sha256_hex(raw_code)))
+    ).scalar_one_or_none()
+    if not ac or ac.mode != "invite_register":
+        await record_auth_failure(scope_key)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invite code not recognized. Check for typos and try again.",
+        )
+
+    now = datetime.now(UTC)
+    if ac.revoked_at is not None:
+        await record_auth_failure(scope_key)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This invite code has been revoked.")
+    if ac.expires_at <= now:
+        await record_auth_failure(scope_key)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This invite code expired on {ac.expires_at.strftime('%b %d, %Y')}.",
+        )
+    if ac.use_count >= ac.max_uses:
+        await record_auth_failure(scope_key)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This invite code has reached its usage limit.",
+        )
+
+    await clear_auth_failures(scope_key)
+    return VerifyInviteResponse(
+        signup_token=create_signup_token(email_norm, f"db:{ac.id}"),
+        email=email_norm,
+        expires_in=900,
+    )
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
@@ -116,58 +211,117 @@ async def register(
     await enforce_rate_limit(f"auth_register:{client_ip}", max_requests=20, window_seconds=60)
 
     settings = get_settings()
-    email_norm = payload.email.strip().lower()
-    raw_invite = (payload.invite_code or "").strip()
+    _validate_date_of_birth(payload.date_of_birth)
 
-    # Check pre-existing email early only when invite gate wouldn't trivially reject an uninvited probe;
-    # in invite-only mode validate code shape before 409 so callers don't enumerate emails unauthenticated.
     allow_lab = False
     prefs: dict = {"theme": "light"}
 
-    if not raw_invite:
-        if not settings.allow_public_registration:
-            await record_auth_failure(scope_key)
+    if payload.signup_token:
+        claims = decode_signup_token(payload.signup_token)
+        email_norm = str(claims["sub"]).strip().lower()
+        ref = str(claims["invite_code_ref"])
+
+        existing = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
+        if existing:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Registration is invite-only",
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists. Sign in instead.",
             )
-    else:
-        existing_user = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
-        env_ok = _is_valid_env_invite_code(raw_invite)
-        if env_ok:
-            if existing_user:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
+
+        if ref.startswith("env:"):
+            target_hash = ref[4:]
+            if not any(secrets.compare_digest(sha256_hex(v), target_hash) for v in settings.parsed_invite_codes()):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Invite code is no longer active. Request a new code.",
+                )
+        elif ref.startswith("db:"):
+            ac_id = UUID(ref[3:])
+            ac = await db.get(AccessCode, ac_id)
+            if not ac or ac.mode != "invite_register":
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Invite code not recognized. Check for typos and try again.",
+                )
+            now = datetime.now(UTC)
+            if ac.revoked_at is not None:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This invite code has been revoked.")
+            if ac.expires_at <= now:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"This invite code expired on {ac.expires_at.strftime('%b %d, %Y')}.",
+                )
+            upd = await db.execute(
+                update(AccessCode)
+                .where(
+                    AccessCode.id == ac.id,
+                    AccessCode.mode == "invite_register",
+                    AccessCode.revoked_at.is_(None),
+                    AccessCode.expires_at > now,
+                    AccessCode.use_count < AccessCode.max_uses,
+                )
+                .values(use_count=AccessCode.use_count + 1)
+                .returning(AccessCode.id)
+            )
+            if not upd.scalar_one_or_none():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This invite code has reached its usage limit.",
+                )
+            allow_lab = bool(ac.allow_lab_llm)
+            if not allow_lab:
+                prefs["llm_policy"] = "byok_only"
         else:
-            if existing_user:
-                # Ensure expired/revoked/invalid DB code still gets 403 before 409 unless code is currently valid
-                probe = (
-                    await db.execute(select(AccessCode).where(AccessCode.code_hash == sha256_hex(raw_invite)))
-                ).scalar_one_or_none()
-                if not probe or probe.mode != "invite_register":
-                    if not settings.allow_public_registration:
-                        await record_auth_failure(scope_key)
-                        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is invite-only")
-                else:
-                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed sign-up session token.")
+    else:
+        if not payload.email:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Enter a valid email address.")
+        email_norm = str(payload.email).strip().lower()
+        raw_invite = (payload.invite_code or "").strip()
 
-            consumed_ac, err_reason = await _lookup_and_consume_access_code(db, raw_invite, "invite_register")
-            if consumed_ac is not None:
-                allow_lab = bool(consumed_ac.allow_lab_llm)
-                if not allow_lab:
-                    prefs["llm_policy"] = "byok_only"
-            elif err_reason not in ("missing", "not_found"):
+        if not raw_invite:
+            if not settings.allow_public_registration:
                 await record_auth_failure(scope_key)
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=err_reason)
-            elif not settings.allow_public_registration:
-                await record_auth_failure(scope_key)
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is invite-only")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Registration is invite-only",
+                )
+        else:
+            existing_user = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
+            env_ok = _is_valid_env_invite_code(raw_invite)
+            if env_ok:
+                if existing_user:
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists. Sign in instead.")
+            else:
+                if existing_user:
+                    probe = (
+                        await db.execute(select(AccessCode).where(AccessCode.code_hash == sha256_hex(raw_invite)))
+                    ).scalar_one_or_none()
+                    if not probe or probe.mode != "invite_register":
+                        if not settings.allow_public_registration:
+                            await record_auth_failure(scope_key)
+                            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is invite-only")
+                    else:
+                        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists. Sign in instead.")
 
-    existing = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email is already registered",
-        )
+                consumed_ac, err_reason = await _lookup_and_consume_access_code(db, raw_invite, "invite_register")
+                if consumed_ac is not None:
+                    allow_lab = bool(consumed_ac.allow_lab_llm)
+                    if not allow_lab:
+                        prefs["llm_policy"] = "byok_only"
+                elif err_reason not in ("missing", "not_found"):
+                    await record_auth_failure(scope_key)
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=err_reason)
+                elif not settings.allow_public_registration:
+                    await record_auth_failure(scope_key)
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is invite-only")
+
+        existing = (await db.execute(select(User).where(User.email == email_norm))).scalar_one_or_none()
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists. Sign in instead.",
+            )
 
     assigned_role = "admin" if email_norm in settings.parsed_admin_emails() else payload.role
     if assigned_role == "admin":
@@ -178,6 +332,7 @@ async def register(
         password_hash=hash_password(payload.password),
         full_name=payload.full_name.strip(),
         role=assigned_role,
+        date_of_birth=payload.date_of_birth,
         timezone=payload.timezone,
         preferences_json=prefs,
         inbound_track_alias=_build_inbound_alias(),
@@ -320,86 +475,9 @@ async def refresh_session(
     )
 
 
-@router.post("/code-login", response_model=TokenResponse)
-async def code_login(
-    payload: CodeLoginRequest,
-    request: Request,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
-    """Redeem a SHA-256 hashed temporary guest access key for an isolated short-lived session."""
-    client_ip = extract_client_ip(request)
-    scope_key = f"code_login:{client_ip}"
-    await check_auth_backoff(scope_key)
-    await enforce_rate_limit(f"auth_code_login:{client_ip}", max_requests=20, window_seconds=60)
-
-    ac, err_reason = await _lookup_and_consume_access_code(db, payload.code, "temp_guest_login")
-    if ac is None:
-        await record_auth_failure(scope_key)
-        detail = err_reason if err_reason not in ("missing", "not_found") else "Invalid temporary access key"
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
-
-    await clear_auth_failures(scope_key)
-    now = datetime.now(UTC)
-    session_expires_at = min(ac.expires_at, now + timedelta(hours=24))
-    remaining_s = max(1, int((session_expires_at - now).total_seconds()))
-
-    guest_email = f"guest+{ac.id.hex[:12]}@guest.hiredot.app"
-    user = (await db.execute(select(User).where(User.email == guest_email))).scalar_one_or_none()
-    if user is None:
-        user = User(
-            email=guest_email,
-            password_hash=hash_password(secrets.token_urlsafe(32)),
-            full_name=f"Guest ({ac.label})",
-            role="guest",
-            timezone="UTC",
-            preferences_json={
-                "theme": "light",
-                "access_code_id": str(ac.id),
-                "session_expires_at": session_expires_at.isoformat(),
-            },
-            inbound_track_alias=_build_inbound_alias(),
-            allow_lab_llm=bool(ac.allow_lab_llm),
-        )
-        db.add(user)
-        await db.flush()
-        db.add(
-            CandidateProfile(
-                user_id=user.id,
-                contact_json={"full_name": user.full_name, "email": user.email},
-            )
-        )
-    else:
-        user.allow_lab_llm = bool(ac.allow_lab_llm)
-        prefs = dict(user.preferences_json or {})
-        prefs["access_code_id"] = str(ac.id)
-        prefs["session_expires_at"] = session_expires_at.isoformat()
-        user.preferences_json = prefs
-        flag_modified(user, "preferences_json")
-
-    access_token, expires_in = create_access_token(user, expires_seconds=remaining_s)
-    refresh_token = await issue_refresh_token(
-        db,
-        user,
-        device_info=payload.device_info or request.headers.get("User-Agent"),
-        expires_at_override=session_expires_at,
-    )
-    await db.commit()
-    await db.refresh(user)
-    set_auth_cookies(
-        response,
-        access_token,
-        refresh_token,
-        access_max_age=expires_in,
-        refresh_max_age=remaining_s,
-    )
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_in=expires_in,
-        user=UserOut.model_validate(user),
-        session_expires_at=session_expires_at,
-    )
+@router.post("/code-login")
+async def code_login() -> dict:
+    raise HTTPException(status_code=status.HTTP_410_GONE, detail="Temporary access keys have been retired. Use an invite code to sign up or sign in with email and password.")
 
 
 @router.post("/logout")
@@ -470,6 +548,9 @@ async def update_me(
 ) -> UserOut:
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
+    if payload.date_of_birth is not None:
+        _validate_date_of_birth(payload.date_of_birth)
+        user.date_of_birth = payload.date_of_birth
     if payload.timezone is not None:
         user.timezone = payload.timezone
     if payload.preferences_json is not None:

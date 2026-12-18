@@ -68,13 +68,13 @@ export function EmployerApplicantsPage() {
           </p>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-inkMuted">SLA At Risk</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-inkMuted">Needs Reply</p>
           <p className="text-2xl font-mono font-bold tabular-nums text-statusDanger mt-1">
             {data?.at_risk_count ?? 0}
           </p>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-inkMuted">Committed SLA</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-inkMuted">Reply Goal</p>
           <p className="text-2xl font-mono font-bold tabular-nums text-gold mt-1">
             {data?.sla_committed_days ?? 14}d
           </p>
@@ -95,7 +95,7 @@ export function EmployerApplicantsPage() {
                 <tr>
                   <th className="p-3.5 font-semibold">Candidate</th>
                   <th className="p-3.5 font-semibold">Role</th>
-                  <th className="p-3.5 font-semibold">SLA Elapsed</th>
+                  <th className="p-3.5 font-semibold">Wait Time</th>
                   <th className="p-3.5 font-semibold">Response Status</th>
                   <th className="p-3.5 font-semibold">Stage</th>
                 </tr>

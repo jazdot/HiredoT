@@ -159,7 +159,7 @@ export function ProfileSetupPanel() {
         <div>
           <h2 className="text-base font-bold text-inkPrimary">Unified Profile &amp; Calibration Hub</h2>
           <p className="text-xs text-inkSecondary">
-            Single source of truth for Feed ranking, 8-Block Eval, Typst PDF header, Extension &amp; MCP.
+            Powers job matching, fit checks, resumes, and reminders.
           </p>
         </div>
         <div className="flex items-center gap-2">
