@@ -34,7 +34,7 @@ export function StudioPage() {
   const [rawProfileJson, setRawProfileJson] = useState("");
   const [jsonErr, setJsonErr] = useState<string | null>(null);
 
-  // MasterProfile form state
+  // Your Profile form state
   const [headline, setHeadline] = useState("");
   const [summary, setSummary] = useState("");
   const [yearsExp, setYearsExp] = useState("5");
@@ -428,17 +428,10 @@ export function StudioPage() {
                   checked={useDeepTailor}
                   onChange={(e) => setUseDeepTailor(e.target.checked)}
                 />
-                Use Deep 32B Model
+                Deep review · slower
               </label>
 
-              <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={customJsonMode}
-                  onChange={(e) => setCustomJsonMode(e.target.checked)}
-                />
-                Test Custom Edit
-              </label>
+
 
               <Button onClick={() => tailorMut.mutate()} disabled={tailorMut.isPending}>
                 <FileCode2 className="w-4 h-4" />
@@ -450,22 +443,7 @@ export function StudioPage() {
               </Button>
             </div>
 
-            {customJsonMode && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-borderSubtle">
-                <input
-                  value={customHeadline}
-                  onChange={(e) => setCustomHeadline(e.target.value)}
-                  placeholder="Headline override"
-                  className="px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
-                />
-                <input
-                  value={customBulletOverride}
-                  onChange={(e) => setCustomBulletOverride(e.target.value)}
-                  placeholder="Override 1st bullet (try unverified 95% to see Fact Gate block!)"
-                  className="px-3 py-1.5 text-xs bg-canvas border border-borderStrong rounded"
-                />
-              </div>
-            )}
+
 
             {tailorMut.isError && (
               <p className="text-xs text-statusDanger">{(tailorMut.error as Error).message}</p>
@@ -475,7 +453,7 @@ export function StudioPage() {
           {!activeResume ? (
             <EmptyState
               title="No tailored resume yet"
-              description="Fill your MasterProfile and click Tailor Resume & Export PDF above."
+              description="Fill Your Profile and click Tailor Resume & Export PDF above."
             />
           ) : (
             <div className="space-y-4">
@@ -542,7 +520,7 @@ export function StudioPage() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <Card className="p-4 space-y-2 border-statusLive/30">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-statusLive">
-                    Verified MasterProfile Ground Truth
+                    Verified Ground Truth
                   </h3>
                   <div className="space-y-2 text-xs text-inkSecondary">
                     <p className="font-semibold text-inkPrimary">{profile?.headline}</p>
@@ -655,11 +633,11 @@ export function StudioPage() {
                 rows={2}
                 value={storyResult}
                 onChange={(e) => setStoryResult(e.target.value)}
-                placeholder="Result (use verified metrics from MasterProfile)"
+                placeholder="Result (use verified metrics from your experience)"
                 className="w-full p-2 text-xs bg-canvas border border-borderStrong rounded"
               />
               <Button type="submit" size="sm" disabled={createStoryMut.isPending} className="w-full">
-                Save &amp; Check Provenance
+                Save Story
               </Button>
             </form>
           </Card>
@@ -668,7 +646,7 @@ export function StudioPage() {
             {stories.length === 0 ? (
               <EmptyState
                 title="No interview stories yet"
-                description="Add behavioral stories grounded in your MasterProfile for interview prep."
+                description="Add behavioral stories grounded in your real experience for interview prep."
               />
             ) : (
               stories.map((st) => (
@@ -683,7 +661,7 @@ export function StudioPage() {
                             : "bg-statusWarn/10 text-statusWarn"
                         }`}
                       >
-                        {st.provenance}
+                        {st.provenance === "profile_verified" || st.provenance === "user_stated" ? "Verified" : "Draft"}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">

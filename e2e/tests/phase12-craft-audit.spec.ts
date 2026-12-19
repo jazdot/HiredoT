@@ -107,7 +107,7 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     await expect(page.getByTestId("desktop-track-switcher")).toHaveCount(0);
 
     // Step 1 -> Step 2: check "Next: Dream Watchlist" arrow never overlaps button text
-    await page.getByRole("button", { name: /Next: Target Compass/i }).click();
+    await page.getByRole("button", { name: /Next: Roles & Cities/i }).click();
     const nextBtn = page.getByTestId("next-dream-watchlist-btn");
     await expect(nextBtn).toBeVisible();
     const noOverlap = await nextBtn.evaluate((btn) => {
@@ -128,8 +128,8 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     // Verify Bento Home tiles at 1440px
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
-    await expect(page.getByText("FIRST-MOVER WINDOW")).toBeVisible();
-    await expect(page.getByText("Weekly Hiring Cadence")).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
+    await expect(page.getByText("Matches", { exact: true })).toBeVisible();
 
     // Verify above-the-fold Jobs on 390x844 Mobile with uncompleted JIT banner
     await page.setViewportSize({ width: 390, height: 844 });
@@ -178,6 +178,9 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
         expect(overflowLight, `Horizontal overflow in Light at ${vp.name} ${route}`).toBe(false);
 
         if (route === "/settings") {
+          const advDetails = page.getByTestId("advanced-settings-accordion");
+          const advOpen = await advDetails.evaluate((el) => (el as HTMLDetailsElement).open);
+          if (!advOpen) await advDetails.locator("summary").first().click();
           const byokDetails = page.getByTestId("byok-drawer");
           const isOpen = await byokDetails.evaluate((el) => (el as HTMLDetailsElement).open);
           if (!isOpen) await byokDetails.locator("summary").click();

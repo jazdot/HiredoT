@@ -187,7 +187,7 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
             <div className="flex items-start justify-between gap-3 pb-2 border-b border-borderSubtle">
               <div>
                 <p className="text-[11px] font-mono uppercase tracking-wider text-gold font-semibold">
-                  Quick Calibration
+                  Quick Setup
                 </p>
                 <h3 className="text-sm font-bold text-inkPrimary">{meta.sheetTitle}</h3>
                 <p className="text-xs text-inkSecondary mt-0.5">{meta.sheetDesc}</p>

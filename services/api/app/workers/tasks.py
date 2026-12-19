@@ -375,7 +375,7 @@ async def run_reembed_for_user(db, user_id: UUID, limit: int = 100) -> dict:
     prof_reembedded = False
     emb_model = "none"
     if profile is not None:
-        vecs, emb_model = await generate_embeddings_batch(db, user_id, [_profile_to_text(profile)])
+        vecs, emb_model = await generate_embeddings_batch(db, user_id, [_profile_to_text(profile)], allow_system_embed=True)
         if vecs:
             profile.profile_embedding = vecs[0]
             prof_reembedded = True
@@ -389,8 +389,9 @@ async def run_reembed_for_user(db, user_id: UUID, limit: int = 100) -> dict:
         )
     ).scalars().all()
     if jobs:
-        job_texts = [f"{j.title}\n{(j.description_raw or '')[:2500]}" for j in jobs]
-        jvecs, emb_model = await generate_embeddings_batch(db, user_id, job_texts)
+        from app.ai.calibration import build_job_embedding_text
+        job_texts = [build_job_embedding_text(j.title, j.work_mode, j.location_raw, j.description_raw) for j in jobs]
+        jvecs, emb_model = await generate_embeddings_batch(db, user_id, job_texts, allow_system_embed=True)
         for j, vec in zip(jobs, jvecs):
             j.embedding = vec
 
@@ -429,6 +430,203 @@ async def task_reembed_jobs(
             return {"status": "failed", "error": str(exc)}
 
 
+
+
+async def task_parse_resume_llm(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    raw_text: str,
+) -> dict:
+    from app.ingestion.resume_parser import parse_resume_with_llm
+    from app.models.auth import User
+
+    await set_ai_task_state(task_id, {"status": "running", "stage": "Reading your resume with AI..."})
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            user = await db.get(User, UUID(user_id))
+            if not user:
+                await set_ai_task_state(
+                    task_id,
+                    {"status": "failed", "stage": "Failed", "error": "User not found", "finished_at": time.time()},
+                )
+                return {"status": "failed", "error": "User not found"}
+            parsed = await parse_resume_with_llm(db, user=user, raw_text=raw_text)
+            await db.commit()
+            await set_ai_task_state(
+                task_id,
+                {
+                    "status": "completed",
+                    "stage": "Completed",
+                    "result": parsed,
+                    "parser_used": parsed.get("parser_used"),
+                    "finished_at": time.time(),
+                },
+            )
+            return {"status": "completed", "parser_used": parsed.get("parser_used")}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
+async def task_discover_for_user(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    force: bool = False,
+) -> dict:
+    from app.ingestion.discovery import discover_for_user_profile, set_user_discovery_status
+
+    await set_ai_task_state(task_id, {"status": "running", "stage": "Searching live job boards for your profile..."})
+    await set_user_discovery_status(
+        user_id,
+        {"task_id": task_id, "status": "running", "stage": "Searching live job boards for your profile..."},
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            summary = await discover_for_user_profile(db, UUID(user_id), force=force)
+            data = summary.to_dict()
+            await set_ai_task_state(
+                task_id,
+                {"status": "completed", "stage": "Completed", "result": data, "finished_at": time.time()},
+            )
+            await set_user_discovery_status(
+                user_id,
+                {
+                    "task_id": task_id,
+                    "status": "completed",
+                    "stage": f"Found {summary.jobs_new} new roles",
+                    "jobs_new": summary.jobs_new,
+                    "jobs_found": summary.jobs_found,
+                    "finished_at": time.time(),
+                },
+            )
+            return {"status": "completed", **data}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            await set_user_discovery_status(
+                user_id,
+                {"task_id": task_id, "status": "failed", "stage": "Discovery paused", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
+async def task_discover_query(
+    ctx: dict,
+    task_id: str,
+    user_id: str,
+    query: str,
+    location: str = "",
+    work_mode: str | None = None,
+    force: bool = False,
+) -> dict:
+    from app.ingestion.discovery import run_demand_discovery, set_user_discovery_status
+
+    is_remote = True if (work_mode or "").lower() == "remote" else None
+    label = f"Searching live boards for {query}" + (f" in {location}" if location else "") + "..."
+    await set_ai_task_state(task_id, {"status": "running", "stage": label})
+    await set_user_discovery_status(
+        user_id, {"task_id": task_id, "status": "running", "stage": label, "query": query, "location": location}
+    )
+    factory = get_session_factory()
+    async with factory() as db:
+        try:
+            summary = await run_demand_discovery(
+                db,
+                user_id=UUID(user_id),
+                queries=[query],
+                location=location,
+                is_remote=is_remote,
+                results_wanted=15,
+                hours_old=168,
+                force=force,
+            )
+            data = summary.to_dict()
+            await set_ai_task_state(
+                task_id,
+                {"status": "completed", "stage": "Completed", "result": data, "finished_at": time.time()},
+            )
+            await set_user_discovery_status(
+                user_id,
+                {
+                    "task_id": task_id,
+                    "status": "completed",
+                    "stage": f"Added {summary.jobs_new} new roles",
+                    "jobs_new": summary.jobs_new,
+                    "jobs_found": summary.jobs_found,
+                    "query": query,
+                    "location": location,
+                    "finished_at": time.time(),
+                },
+            )
+            return {"status": "completed", **data}
+        except Exception as exc:
+            await set_ai_task_state(
+                task_id,
+                {"status": "failed", "stage": "Failed", "error": str(exc), "finished_at": time.time()},
+            )
+            await set_user_discovery_status(
+                user_id,
+                {"task_id": task_id, "status": "failed", "stage": "Search unavailable", "error": str(exc), "finished_at": time.time()},
+            )
+            return {"status": "failed", "error": str(exc)}
+
+
+async def task_refresh_active_discoveries(ctx: dict) -> dict:
+    """Periodic 6-hour refresh of active user saved alerts and top (role, location) clusters."""
+    from app.ingestion.discovery import discover_for_user_profile, run_demand_discovery
+    from app.models.pipeline import SavedSearch
+
+    factory = get_session_factory()
+    refreshed = 0
+    new_jobs = 0
+    async with factory() as db:
+        profiles = (
+            await db.execute(select(CandidateProfile).where(CandidateProfile.target_roles.is_not(None)).limit(25))
+        ).scalars().all()
+        for prof in profiles:
+            if not (prof.target_roles or prof.headline):
+                continue
+            try:
+                res = await discover_for_user_profile(db, prof.user_id, force=False)
+                refreshed += 1
+                new_jobs += res.jobs_new
+            except Exception:
+                continue
+
+        alerts = (
+            await db.execute(select(SavedSearch).where(SavedSearch.alert_enabled.is_(True)).limit(30))
+        ).scalars().all()
+        for al in alerts:
+            fjson = al.filters_json or {}
+            q = str(fjson.get("q") or al.name or "").strip()
+            loc = str(fjson.get("location") or "").strip()
+            if len(q) >= 3:
+                try:
+                    res = await run_demand_discovery(
+                        db,
+                        user_id=al.user_id,
+                        queries=[q],
+                        location=loc,
+                        results_wanted=12,
+                        hours_old=168,
+                        force=False,
+                    )
+                    new_jobs += res.jobs_new
+                except Exception:
+                    continue
+        await dispatch_first_mover_alerts(db)
+    return {"profiles_refreshed": refreshed, "new_jobs": new_jobs}
+
+
 class WorkerSettings:
     functions = [
         task_evaluate_job,
@@ -436,6 +634,10 @@ class WorkerSettings:
         task_tailor_resume,
         task_gambit_pitch,
         task_reembed_jobs,
+        task_parse_resume_llm,
+        task_discover_for_user,
+        task_discover_query,
+        task_refresh_active_discoveries,
         task_poll_ats_watchlists,
         task_scrape_jobspy_boards,
         task_sweep_liveness,
@@ -443,6 +645,7 @@ class WorkerSettings:
     cron_jobs = [
         cron(task_poll_ats_watchlists, minute={0, 30}),
         cron(task_sweep_liveness, minute=15, hour={2, 8, 14, 20}),
+        cron(task_refresh_active_discoveries, minute=30, hour={0, 6, 12, 18}),
     ]
     job_timeout = 450
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

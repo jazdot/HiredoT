@@ -122,13 +122,13 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
     // Verify job persisted in live Web UI
     const webPage = await context.newPage();
     await webPage.goto(`${API_ORIGIN}/feed`);
-    if (await webPage.getByPlaceholder("alex@example.com").isVisible().catch(() => false)) {
-      await webPage.getByPlaceholder("alex@example.com").fill(extEmail);
+    if (await webPage.getByPlaceholder("you@example.com").isVisible().catch(() => false)) {
+      await webPage.getByPlaceholder("you@example.com").fill(extEmail);
       await webPage.getByPlaceholder("••••••••").fill("HiredoT2026!");
       await webPage.getByRole("button", { name: "Sign In", exact: true }).click();
       await webPage.goto(`${API_ORIGIN}/feed`);
     }
-    await webPage.getByPlaceholder("Search title, stack, or company...").fill("Principal Systems Engineer (MV3 E2E)");
+    await webPage.getByPlaceholder("Search role, skill, or company").fill("Principal Systems Engineer (MV3 E2E)");
     await expect(webPage.getByText("Principal Systems Engineer (MV3 E2E)").first()).toBeVisible();
 
     // Trigger extension autofill -> verify fields filled AND submitCount === 0

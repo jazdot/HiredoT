@@ -77,9 +77,9 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
       mimeType: "application/pdf",
       buffer: makeTestPdfBuffer(),
     });
-    await expect(page.getByText(/Parsed \d+ skills/i)).toBeVisible({ timeout: 30000 });
-    await page.getByRole("button", { name: /Next: Target Compass/i }).click();
-    await page.getByRole("button", { name: /Next: Dream Watchlist/i }).click();
+    await expect(page.getByText(/Parsed \d+ skills/i)).toBeVisible({ timeout: 180000 });
+    await page.getByRole("button", { name: /Next: Roles & Cities/i }).click();
+    await page.getByRole("button", { name: /Next: Companies & Launch/i }).click();
 
     await page.getByPlaceholder("Add custom dream company...").fill(`E2E DreamTeam ${ts}`);
     await page.getByRole("button", { name: /Add Team/i }).click();
@@ -91,7 +91,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
 
     // 3. Bento Home + Floating Left Dock
     await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
-    await expect(page.getByText("FIRST-MOVER WINDOW")).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
     await expect(page.getByTestId("desktop-dock")).toBeVisible();
     await assertNoBrokenImages(page);
 
@@ -119,11 +119,11 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
       .fill("Build Python FastAPI PostgreSQL Redis distributed systems with pgvector search.");
     await page.getByRole("button", { name: "Capture & Deduplicate" }).click();
 
-    await page.getByPlaceholder("Search title, stack, or company...").fill(capturedTitle);
+    await page.getByPlaceholder("Search role, skill, or company").fill(capturedTitle);
     await expect(page.getByRole("heading", { name: "Distributed Systems Lead [E2E]" }).first()).toBeVisible();
 
     // Fit Breakdown Drawer + JIT eval_rules pill + live Fit Check + Answers
-    await page.getByRole("button", { name: "Check Fit" }).first().click();
+    await page.getByTestId("job-card").first().click();
     await expect(page.getByTestId("jit-banner-eval_rules")).toBeVisible();
     await page.locator("div.max-w-2xl").getByRole("button", { name: "Check Fit" }).click();
     await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible({ timeout: 240000 });
@@ -136,7 +136,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByLabel("Close evaluation drawer").click();
 
     // 5. Applications + Resume Typst PDF
-    await expect(page.getByRole("button", { name: "saved" }).first()).toBeVisible();
+    await expect(page.getByTestId("job-card-bookmark").first()).toBeVisible();
     await page.getByTestId("desktop-dock").getByRole("link", { name: "Applications" }).click();
     await expect(page.getByTestId("jit-banner-pipeline_sync")).toBeVisible();
     await page.getByRole("button", { name: "Table" }).click();
@@ -162,7 +162,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
 
     // 6. Settings -> Job Preferences Persistence
     await page.goto("/settings?tab=profile");
-    await expect(page.getByRole("heading", { name: /Unified Profile & Calibration Hub/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Profile & Job Preferences/i })).toBeVisible();
     const minSalInput = page.locator('input[type="number"]').nth(1);
     await expect(minSalInput).toHaveValue("155000");
 

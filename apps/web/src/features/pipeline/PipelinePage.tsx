@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { AddJobModal } from "../../components/AddJobModal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, ExternalLink, KanbanSquare, List, MessageSquare, RotateCcw, X } from "lucide-react";
 import { api } from "../../api/client";
@@ -28,6 +30,8 @@ const STAGES: Array<{ id: ApplicationStage; label: string }> = [
 
 export function PipelinePage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [addJobOpen, setAddJobOpen] = useState(false);
   const [view, setView] = useState<"kanban" | "table">("kanban");
   const [selectedApp, setSelectedApp] = useState<ApplicationDTO | null>(null);
   const [notesDraft, setNotesDraft] = useState("");
@@ -114,7 +118,17 @@ export function PipelinePage() {
       ) : apps.length === 0 ? (
         <EmptyState
           title="No applications yet"
-          description="Save a role from the Live Feed or click + Add Job URL to start tracking your applications."
+          description="Save a role from Jobs or paste a posting link to track every stage."
+          action={
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2">
+              <Button pill onClick={() => navigate("/feed")}>
+                Browse Jobs
+              </Button>
+              <Button variant="secondary" pill onClick={() => setAddJobOpen(true)}>
+                + Add Job Link
+              </Button>
+            </div>
+          }
         />
       ) : view === "kanban" ? (
         <HorizontalScrollStrip edgeFromClassName="from-canvas" innerClassName="flex gap-3 pb-2">
@@ -349,6 +363,7 @@ export function PipelinePage() {
           </div>
         </div>
       )}
+      <AddJobModal open={addJobOpen} onClose={() => setAddJobOpen(false)} />
     </div>
   );
 }

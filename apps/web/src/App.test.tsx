@@ -115,7 +115,7 @@ describe("HiredoT Web App (Phase 12)", () => {
       company: {
         id: "comp-1",
         slug: "inject-labs",
-        name: "InjectTest Labs",
+        name: "Apex Security Labs",
         domain: "inject.example.com",
         ats_provider: "greenhouse",
         logo_url: null,
@@ -389,10 +389,10 @@ describe("HiredoT Web App (Phase 12)", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
     });
-    expect(screen.getByText("FIRST-MOVER WINDOW")).toBeInTheDocument();
-    expect(screen.getByText("Weekly Hiring Cadence")).toBeInTheDocument();
-    expect(screen.getByText(/On-Time Momentum & Readiness/i)).toBeInTheDocument();
-    expect(screen.getByLabelText("33% complete")).toBeInTheDocument();
+    expect(screen.getByText("Top Matches")).toBeInTheDocument();
+    expect(screen.getByText("Matches")).toBeInTheDocument();
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByText("Interviews")).toBeInTheDocument();
   });
 });
 

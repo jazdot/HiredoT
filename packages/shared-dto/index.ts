@@ -87,6 +87,8 @@ export interface CanonicalJobDTO {
   trust_pills: string[];
   sources: JobSourceDTO[];
   user_eval_score: number | null;
+  match_pct?: number | null;
+  posted_ago?: string;
   user_application_stage: ApplicationStage | null;
 }
 
@@ -160,6 +162,7 @@ export interface CandidateProfileDTO {
   headline: string;
   summary: string;
   target_roles: string[];
+  preferred_locations?: string[];
   target_locations: string[];
   work_modes: string[];
   exclude_keywords: string[];
@@ -241,6 +244,18 @@ export interface OnboardingStateDTO {
   watchlist_company_ids: string[];
   live_jobs_count: number;
   fresh_jobs_count: number;
+  avg_ats_parse_score?: number | null;
+  active_applications_count?: number;
+  upcoming_interviews_count?: number;
+  active_discovery?: {
+    task_id?: string;
+    status: string;
+    stage?: string;
+    jobs_new?: number;
+    jobs_found?: number;
+    query?: string;
+    location?: string;
+  } | null;
   profile: CandidateProfileDTO;
   employer_profile: EmployerProfileDTO | null;
 }
@@ -254,6 +269,7 @@ export interface ParsedResumeDraftDTO {
   seniority_band: string;
   skills: string[];
   target_roles: string[];
+  preferred_locations?: string[];
   experiences: ExperienceItemDTO[];
   education: Array<{ degree?: string; field?: string; institution?: string; dates?: string }>;
   projects: Array<{ name: string; description?: string; bullets?: string[] }>;
@@ -266,6 +282,7 @@ export interface ParsedResumeDraftDTO {
     portfolio_url?: string;
   };
   raw_chars: number;
+  parser_used?: string;
 }
 
 export interface CandidateOnboardingPatchDTO {
@@ -305,6 +322,7 @@ export interface CandidateOnboardingResponseDTO {
   watchlist_company_ids: string[];
   matched_jobs_count: number;
   fresh_jobs_count: number;
+  discovery_task_id?: string | null;
 }
 
 export interface EmployerOnboardingPatchDTO {

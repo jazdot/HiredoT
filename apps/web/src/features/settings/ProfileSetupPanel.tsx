@@ -157,7 +157,7 @@ export function ProfileSetupPanel() {
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold text-inkPrimary">Unified Profile &amp; Calibration Hub</h2>
+          <h2 className="text-base font-bold text-inkPrimary">Profile &amp; Job Preferences</h2>
           <p className="text-xs text-inkSecondary">
             Powers job matching, fit checks, resumes, and reminders.
           </p>
@@ -170,7 +170,7 @@ export function ProfileSetupPanel() {
           )}
           <Button type="submit" size="sm" pill disabled={saveMut.isPending}>
             <Sparkles className="w-3.5 h-3.5" />
-            {saveMut.isPending ? "Re-embedding..." : "Save & Re-embed"}
+            {saveMut.isPending ? "Saving..." : "Save Changes"}
           </Button>
         </div>
       </div>
@@ -390,7 +390,7 @@ export function ProfileSetupPanel() {
           <h3 className="text-sm font-bold text-inkPrimary">4. Contact Links &amp; Autofill Bundle</h3>
           {autofill && (
             <span className="text-[11px] font-mono text-inkMuted tabular-nums">
-              Extension bundle ready · {autofill.verified_stories_count} STAR proofs
+              Contact &amp; Links
             </span>
           )}
         </div>
@@ -464,10 +464,10 @@ export function ProfileSetupPanel() {
           data-testid="profile-sticky-save"
           className="sticky bottom-20 md:bottom-4 z-20 rounded-2xl bg-surface/95 backdrop-blur-md border border-gold/50 shadow-xl px-4 py-3 flex items-center justify-between gap-3"
         >
-          <span className="text-xs font-medium text-inkPrimary">Unsaved changes to profile calibration</span>
+          <span className="text-xs font-medium text-inkPrimary">Unsaved changes</span>
           <Button type="submit" size="sm" pill disabled={saveMut.isPending}>
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{saveMut.isPending ? "Re-embedding..." : "Save & Re-embed"}</span>
+            <span>{saveMut.isPending ? "Saving..." : "Save Changes"}</span>
           </Button>
         </div>
       )}

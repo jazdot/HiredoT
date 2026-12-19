@@ -28,6 +28,7 @@ class Settings(BaseSettings):
 
     # Option A (private/invite-only) vs Option B (public) access & shared-LLM guardrails
     allow_public_registration: bool = False
+    allow_onboarding_llm_parse: bool = True
     registration_invite_codes: str = ""
     lab_llm_allowed_emails: str = ""
     cors_origins: str = ""

@@ -80,6 +80,15 @@ async def reset_board_circuit(site: str) -> None:
     await redis.delete(f"cb:jobspy:{site}:failures", f"cb:jobspy:{site}:open")
 
 
+def _clean_cell(val: Any, default: str = "") -> str:
+    if val is None:
+        return default
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "nat"):
+        return default
+    return s
+
+
 def _infer_work_mode(row: dict[str, Any]) -> str:
     if row.get("is_remote"):
         return "remote"
@@ -167,10 +176,10 @@ async def run_jobspy_ingestion(
             title = str(row.get("title") or "").strip()
             if not url or not title:
                 continue
-            company_name = str(row.get("company") or "Unknown Company").strip()
-            desc = str(row.get("description") or title)
-            loc = str(row.get("location") or req.location or "")
-            country = str(row.get("country") or req.country_indeed or "") or None
+            company_name = _clean_cell(row.get("company"), "Unknown Company")
+            loc = _clean_cell(row.get("location"), req.location or "")
+            country = _clean_cell(row.get("country"), req.country_indeed or "") or None
+            desc = _clean_cell(row.get("description"), f"{title} at {company_name}" + (f" — {loc}" if loc else ""))
             source_type = "ats_direct" if row.get("job_url_direct") and "linkedin.com" not in url else site
 
             payload = IncomingJobPayload(
@@ -184,7 +193,7 @@ async def run_jobspy_ingestion(
                 work_mode=_infer_work_mode(row),
                 salary_min=int(row["min_amount"]) if row.get("min_amount") and str(row["min_amount"]) != "nan" else None,
                 salary_max=int(row["max_amount"]) if row.get("max_amount") and str(row["max_amount"]) != "nan" else None,
-                salary_currency=str(row.get("currency") or "")[:8] or None,
+                salary_currency=_clean_cell(row.get("currency"))[:8] or None,
                 external_id=str(row.get("id") or "") or None,
                 raw_metadata_json={"site": site, "job_type": str(row.get("job_type") or "")},
             )

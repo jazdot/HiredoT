@@ -1,3 +1,4 @@
+import { HiredoTLogo } from "../../components/HiredoTLogo";
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -114,16 +115,14 @@ export function EvaluationDrawer({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              size="sm"
               pill
               onClick={() => evalMut.mutate({ force_override: true, use_deep: useDeepEval })}
               disabled={evalMut.isPending}
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-4 h-4" />
               {ev ? "Re-check Fit" : "Check Fit"}
             </Button>
             <Button
-              size="sm"
               variant="secondary"
               pill
               onClick={() => {
@@ -131,16 +130,16 @@ export function EvaluationDrawer({
                 navigate(`/studio?job=${job.id}`);
               }}
             >
-              <FileCheck2 className="w-3.5 h-3.5" />
+              <FileCheck2 className="w-4 h-4" />
               Tailor Resume
             </Button>
             <a
               href={job.direct_apply_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-full border border-borderStrong bg-surface text-inkPrimary hover:bg-subtle"
+              className="inline-flex items-center gap-1.5 px-4 min-h-[48px] text-sm font-medium rounded-full border border-borderStrong bg-surface text-inkPrimary hover:bg-subtle"
             >
-              Open Posting <ExternalLink className="w-3 h-3" />
+              Apply Now <ExternalLink className="w-4 h-4" />
             </a>
             <label className="flex items-center gap-1.5 text-xs text-inkSecondary cursor-pointer select-none ml-1">
               <input
@@ -165,11 +164,27 @@ export function EvaluationDrawer({
 
         {isLoading && <p className="text-xs text-inkSecondary">Checking saved fit breakdown...</p>}
 
-        {!isLoading && !ev && (
-          <Card className="p-5 space-y-1.5">
-            <p className="text-sm font-semibold text-inkPrimary">No fit check yet</p>
+        {!isLoading && evalMut.isPending && !ev && (
+          <Card className="p-6 flex items-center gap-4 border-gold/40 bg-goldSoft/40">
+            <HiredoTLogo variant="mark" animation="loading" className="h-9 w-9 shrink-0" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-inkPrimary">
+                {evalProgress && evalProgress.elapsedMs > 8000
+                  ? "Scoring skills & gaps…"
+                  : "Comparing your experience…"}
+              </p>
+              <p className="text-xs text-inkSecondary font-mono tabular-nums">
+                {evalProgress ? `${Math.round(evalProgress.elapsedMs / 1000)}s elapsed` : "Starting analysis…"}
+              </p>
+            </div>
+          </Card>
+        )}
+
+        {!isLoading && !evalMut.isPending && !ev && (
+          <Card className="p-4 space-y-1">
+            <p className="text-sm font-semibold text-inkPrimary">Ready to check fit</p>
             <p className="text-xs text-inkSecondary">
-              Click <strong>Check Fit</strong> to see how this role matches your profile, skills, pay target, and trust signals.
+              Tap <strong>Check Fit</strong> above to compare your skills, experience, and salary match.
             </p>
           </Card>
         )}

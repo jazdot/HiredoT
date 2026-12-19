@@ -150,6 +150,10 @@ test.describe("Phase 14 — Auth Overhaul, Logo Proportions, Plain-Language UX &
 
     // Settings: collapsible BYOK & Developer drawers
     await page.goto("/settings");
+    const advAcc = page.getByTestId("advanced-settings-accordion");
+    await expect(advAcc).toBeVisible();
+    expect(await advAcc.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+    await advAcc.locator("summary").first().click();
     await expect(page.getByTestId("byok-drawer")).toBeVisible();
     await expect(page.getByTestId("developer-integrations-drawer")).toBeVisible();
     expect(await page.getByTestId("byok-drawer").evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);

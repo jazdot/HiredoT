@@ -6,7 +6,10 @@ from typing import Any, Literal
 from uuid import UUID
 
 from docx import Document as DocxDocument
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+import time
+from uuid import uuid4
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from sqlalchemy import func, or_, select
@@ -14,7 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.ai.calibration import extract_jd_skills
-from app.ai.llm_router import generate_embedding
+from app.ai.llm_router import generate_embeddings_batch
+from app.ingestion.discovery import get_user_discovery_status, set_user_discovery_status
+from app.ingestion.domain_ats_registry import get_curated_companies_for_domain
+from app.ingestion.resume_parser import (
+    DOMAIN_ROLE_SUGGESTIONS as PARSER_DOMAIN_ROLES,
+    extract_resume_deterministic,
+    extract_text_layout_aware,
+)
 from app.ai.pipeline import _profile_to_text
 from app.core.database import get_db
 from app.core.ssrf import validate_public_http_url
@@ -23,6 +33,7 @@ from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company, CompanyWatchlist
 from app.models.observability import EmployerProfile
+from app.models.pipeline import Application, Interview, TailoredResume
 from app.models.profile import CandidateProfile, StarStory
 from app.schemas.ai import ProfileOut
 
@@ -156,42 +167,42 @@ def _compute_candidate_readiness(
     items = [
         {
             "id": "core_profile",
-            "label": "Core Profile & Domain",
+            "label": "Profile & Field",
             "completed": bool(profile.headline.strip() and (profile.skills_json or [])),
             "target_route": "/ops?tab=profile",
             "jit_module": None,
         },
         {
             "id": "target_compass",
-            "label": "Target Roles & Compass",
+            "label": "Target Roles & Cities",
             "completed": bool((profile.target_roles or []) and ((profile.work_modes or []) or (profile.target_locations or []))),
             "target_route": "/ops?tab=profile",
             "jit_module": None,
         },
         {
             "id": "dream_watchlist",
-            "label": "Dream Company Watchlist",
+            "label": "Tracked Companies",
             "completed": watchlist_count > 0,
             "target_route": "/ops?tab=crm",
             "jit_module": None,
         },
         {
             "id": "feed_comp",
-            "label": "Compensation & Notice Floor",
+            "label": "Salary & Notice Period",
             "completed": ("feed_comp" in completed_jits) or (profile.min_salary is not None),
             "target_route": "/feed",
             "jit_module": "feed_comp",
         },
         {
             "id": "studio_proof",
-            "label": "Master Proof & STAR Bank",
+            "label": "Resume & Interview Stories",
             "completed": ("studio_proof" in completed_jits) or bool(profile.experiences_json) or stories_count > 0,
             "target_route": "/studio",
             "jit_module": "studio_proof",
         },
         {
             "id": "pipeline_sync",
-            "label": "Deal-Breakers & Alerts",
+            "label": "Preferences & Alerts",
             "completed": ("eval_rules" in completed_jits) or ("pipeline_sync" in completed_jits) or bool(profile.deal_breakers_json),
             "target_route": "/pipeline",
             "jit_module": "pipeline_sync",
@@ -255,8 +266,9 @@ class EmployerOnboardingPatch(BaseModel):
 @router.post("/parse-resume")
 async def parse_resume_upload(
     file: UploadFile = File(...),
+    async_mode: bool = Query(default=False),
     user: User = Depends(require_candidate_scopes("profile:write")),
-) -> dict[str, Any]:
+):
     filename = (file.filename or "").lower()
     raw = await file.read(MAX_RESUME_BYTES + 1)
     if len(raw) > MAX_RESUME_BYTES:
@@ -264,36 +276,67 @@ async def parse_resume_upload(
     if not raw:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file uploaded")
 
-    extracted_text = ""
-    if filename.endswith(".pdf") or raw.startswith(b"%PDF-"):
-        if not raw.startswith(b"%PDF-"):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PDF magic header")
-        try:
-            reader = PdfReader(io.BytesIO(raw))
-            extracted_text = "\n".join((p.extract_text() or "") for p in reader.pages[:12])
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not read PDF: {exc}") from exc
-    elif filename.endswith(".docx"):
-        if not raw.startswith(b"PK\x03\x04"):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid DOCX container")
-        try:
-            doc = DocxDocument(io.BytesIO(raw))
-            parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-            for tbl in doc.tables:
-                for row in tbl.rows:
-                    row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
-                    if row_txt:
-                        parts.append(row_txt)
-            extracted_text = "\n".join(parts)
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not read DOCX: {exc}") from exc
-    else:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only PDF or DOCX files up to 5 MB are supported")
+    try:
+        extracted_text = extract_text_layout_aware(raw, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not read document: {exc}") from exc
 
     if not extracted_text.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No selectable text found in uploaded document")
 
-    return _extract_resume_draft(extracted_text, user.full_name, user.email)
+    preview = extract_resume_deterministic(extracted_text, user.full_name, user.email)
+    if not async_mode:
+        return preview
+
+    from app.workers.tasks import enqueue_ai_task, set_ai_task_state
+
+    task_id = str(uuid4())
+    await set_ai_task_state(
+        task_id,
+        {
+            "task_id": task_id,
+            "user_id": str(user.id),
+            "status": "queued",
+            "stage": "Reading your resume with AI...",
+            "started_at": time.time(),
+            "result": preview,
+        },
+    )
+    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000])
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            "task_id": task_id,
+            "status": "queued",
+            "stage": "Reading your resume with AI...",
+            "poll_url": f"/api/v1/onboarding/parse-resume/tasks/{task_id}",
+            "preview": preview,
+        },
+    )
+
+
+@router.get("/parse-resume/tasks/{task_id}")
+async def get_parse_resume_task_status(
+    task_id: str,
+    user: User = Depends(require_candidate_scopes("profile:write")),
+) -> dict[str, Any]:
+    from app.workers.tasks import get_ai_task_state
+
+    state = await get_ai_task_state(task_id)
+    if not state or state.get("user_id") != str(user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume parse task not found")
+    end_ts = state.get("finished_at") or time.time()
+    return {
+        "task_id": task_id,
+        "status": state.get("status", "queued"),
+        "stage": state.get("stage", ""),
+        "elapsed_ms": max(0, int((end_ts - state.get("started_at", end_ts)) * 1000)),
+        "result": state.get("result"),
+        "parser_used": state.get("parser_used"),
+        "error": state.get("error"),
+    }
 
 
 @router.get("/state")
@@ -320,11 +363,32 @@ async def get_onboarding_state(
         (await db.execute(select(func.count(StarStory.id)).where(StarStory.user_id == user.id))).scalar_one() or 0
     )
 
-    companies = (
-        await db.execute(
-            select(Company).order_by(Company.watchlist_count.desc(), Company.name.asc()).limit(24)
-        )
-    ).scalars().all()
+    curated = get_curated_companies_for_domain(profile.domain, profile.target_roles, profile.skills_json)
+    seeded_companies: list[Company] = []
+    for entry in curated:
+        c_row = (
+            await db.execute(
+                select(Company).where(or_(Company.slug == entry["slug"], func.lower(Company.name) == entry["name"].lower()))
+            )
+        ).scalars().first()
+        if not c_row:
+            c_row = Company(
+                slug=entry["slug"],
+                name=entry["name"],
+                domain=entry["domain"],
+                ats_provider=entry["ats_provider"],
+            )
+            db.add(c_row)
+            await db.flush()
+        seeded_companies.append(c_row)
+    await db.commit()
+    seen_cids = {c.id for c in seeded_companies}
+    if watchlist_ids:
+        wl_rows = (await db.execute(select(Company).where(Company.id.in_(watchlist_ids)))).scalars().all()
+        for c_row in wl_rows:
+            if c_row.id not in seen_cids:
+                seeded_companies.append(c_row)
+                seen_cids.add(c_row.id)
     recommended_companies = [
         {
             "id": str(c.id),
@@ -335,7 +399,7 @@ async def get_onboarding_state(
             "on_time_sla_badge": c.on_time_sla_badge,
             "watchlisted": c.id in watchlist_ids,
         }
-        for c in companies
+        for c in seeded_companies[:18]
     ]
 
     emp_profile = (await db.execute(select(EmployerProfile).where(EmployerProfile.user_id == user.id))).scalar_one_or_none()
@@ -378,6 +442,38 @@ async def get_onboarding_state(
         completed_jits = list(profile.completed_jit_modules or [])
 
     live_jobs_count = int((await db.execute(select(func.count(CanonicalJob.id)).where(CanonicalJob.status == "live"))).scalar_one() or 0)
+    avg_ats_parse_raw = (
+        await db.execute(
+            select(func.avg(TailoredResume.ats_parse_score)).where(
+                TailoredResume.user_id == user.id,
+                TailoredResume.fact_check_passed.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    avg_ats_parse_score = round(min(100.0, float(avg_ats_parse_raw)), 1) if avg_ats_parse_raw is not None else None
+    active_applications_count = int(
+        (
+            await db.execute(
+                select(func.count(Application.id)).where(
+                    Application.user_id == user.id,
+                    Application.stage.notin_(("rejected", "ghosted", "withdrawn")),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    upcoming_interviews_count = int(
+        (
+            await db.execute(
+                select(func.count(Interview.id)).where(
+                    Interview.user_id == user.id,
+                    Interview.scheduled_at >= now,
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    active_discovery = await get_user_discovery_status(user.id)
     fresh_jobs_count = int(
         (
             await db.execute(
@@ -398,10 +494,14 @@ async def get_onboarding_state(
         "readiness_score": readiness_score,
         "readiness_items": readiness_items,
         "recommended_companies": recommended_companies,
-        "recommended_roles": DOMAIN_ROLE_SUGGESTIONS.get(profile.domain, DOMAIN_ROLE_SUGGESTIONS["custom"]),
+        "recommended_roles": PARSER_DOMAIN_ROLES.get(profile.domain, DOMAIN_ROLE_SUGGESTIONS.get(profile.domain, DOMAIN_ROLE_SUGGESTIONS["custom"])),
         "watchlist_company_ids": [str(cid) for cid in watchlist_ids],
         "live_jobs_count": live_jobs_count,
         "fresh_jobs_count": fresh_jobs_count,
+        "avg_ats_parse_score": avg_ats_parse_score,
+        "active_applications_count": active_applications_count,
+        "upcoming_interviews_count": upcoming_interviews_count,
+        "active_discovery": active_discovery,
         "profile": ProfileOut.model_validate(profile).model_dump(mode="json"),
         "employer_profile": emp_out,
     }
@@ -504,7 +604,9 @@ async def update_candidate_onboarding(
                     comp.watchlist_count += 1
                     existing_ids.add(cid)
 
-    profile.profile_embedding = await generate_embedding(db, user.id, _profile_to_text(profile))
+    _pvecs, _ = await generate_embeddings_batch(db, user.id, [_profile_to_text(profile)], allow_system_embed=True)
+    if _pvecs:
+        profile.profile_embedding = _pvecs[0]
     await db.commit()
     await db.refresh(profile)
 
@@ -529,6 +631,24 @@ async def update_candidate_onboarding(
         or 0
     )
 
+    discovery_task_id: str | None = None
+    if payload.complete_onboarding or payload.target_roles is not None or payload.target_locations is not None:
+        try:
+            from app.workers.tasks import enqueue_ai_task, set_ai_task_state
+
+            discovery_task_id = str(uuid4())
+            await set_ai_task_state(
+                discovery_task_id,
+                {"task_id": discovery_task_id, "user_id": str(user.id), "status": "queued", "stage": "Searching live job boards...", "started_at": time.time()},
+            )
+            await set_user_discovery_status(
+                user.id,
+                {"task_id": discovery_task_id, "status": "queued", "stage": "Searching live job boards..."},
+            )
+            await enqueue_ai_task("task_discover_for_user", discovery_task_id, str(user.id), False)
+        except Exception:
+            discovery_task_id = None
+
     return {
         "profile": ProfileOut.model_validate(profile).model_dump(mode="json"),
         "onboarding_completed": profile.onboarding_completed_at is not None,
@@ -537,6 +657,7 @@ async def update_candidate_onboarding(
         "watchlist_company_ids": [str(cid) for cid in watchlist_ids],
         "matched_jobs_count": matched_jobs_count,
         "fresh_jobs_count": fresh_jobs_count,
+        "discovery_task_id": discovery_task_id,
     }
 
 

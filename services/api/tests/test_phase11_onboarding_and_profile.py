@@ -107,7 +107,7 @@ async def test_resume_parse_pdf_docx_and_guards(client: AsyncClient) -> None:
         },
     )
     assert r_docx.status_code == 200
-    assert r_docx.json()["domain"] == "telecom_5g"
+    assert r_docx.json()["domain"] == "Telecom & 5G"
 
     # Reject non-PDF/DOCX
     r_bad = await client.post(

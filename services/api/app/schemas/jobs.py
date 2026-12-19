@@ -61,6 +61,8 @@ class CanonicalJobOut(BaseModel):
     sources: list[JobSourceOut] = Field(default_factory=list)
     user_eval_score: float | None = None
     user_application_stage: str | None = None
+    match_pct: int | None = None
+    posted_ago: str = ""
 
 
 class JobFeedResponse(BaseModel):

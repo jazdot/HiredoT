@@ -259,5 +259,24 @@ def main() -> int:
     return 0
 
 
+
+def _cleanup_synthetic_benchmarks() -> None:
+    try:
+        subprocess.run(
+            [
+                "docker", "compose", "--env-file", "/home/ros/HiredoT/.env",
+                "-f", "/home/ros/HiredoT/infra/docker-compose.yml",
+                "exec", "-T", "postgres", "psql", "-U", "hiredot", "-d", "hiredot", "-c",
+                "DELETE FROM canonical_jobs WHERE direct_apply_url ILIKE '%injecttest%' OR direct_apply_url ILIKE '%apex-rev%' OR direct_apply_url ILIKE '%promptinject%'; "
+                "DELETE FROM companies c WHERE c.name IN ('InjectTest Labs','Apex Revenue Corp','PromptInject Labs') AND NOT EXISTS (SELECT 1 FROM canonical_jobs j WHERE j.company_id = c.id);",
+            ],
+            check=False,
+        )
+    except Exception:
+        pass
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        _cleanup_synthetic_benchmarks()

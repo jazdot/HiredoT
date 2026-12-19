@@ -1,5 +1,6 @@
 """Job Discovery Feed, Capture, Liveness Check, Saved Searches, and Ingestion Telemetry."""
 from datetime import UTC, datetime, timedelta
+import re
 import time
 from uuid import UUID, uuid4
 from fastapi.responses import JSONResponse
@@ -14,6 +15,7 @@ from app.core.security import ACCESS_COOKIE_NAME, decode_access_token, get_curre
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
 from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
+from app.ingestion.discovery import get_user_discovery_status, set_user_discovery_status
 from app.ingestion.liveness import check_and_update_job_liveness, dispatch_first_mover_alerts
 from app.models.auth import User
 from app.ai.llm_router import generate_embedding, generate_embeddings_batch
@@ -66,11 +68,158 @@ def _human_age(dt: datetime, now: datetime) -> str:
     return f"{hours // 24}d ago"
 
 
+
+_LOC_ALIAS_GROUPS: list[tuple[str, tuple[str, ...]]] = [
+    ("india", ("india", "bengaluru", "bangalore", "pune", "hyderabad", "chennai", "mumbai", "delhi", "new delhi", "noida", "gurgaon", "gurugram", "kochi", "cochin", "trivandrum", "thiruvananthapuram", "karnataka", "maharashtra", "tamil nadu", "telangana", "kerala", "ahmedabad", "kolkata")),
+    ("uae", ("uae", "united arab emirates", "dubai", "abu dhabi", "sharjah", "mena")),
+    ("saudi", ("saudi", "saudi arabia", "riyadh", "jeddah")),
+    ("uk", ("uk", "united kingdom", "london", "manchester", "edinburgh", "cambridge", "bristol")),
+    ("germany", ("germany", "berlin", "munich", "stuttgart", "hamburg", "frankfurt")),
+    ("usa", ("usa", "united states", "us", "san francisco", "new york", "nyc", "austin", "seattle", "boston", "california", "texas", "new jersey", "nj", "ny", "ca", "wa", "illinois", "chicago")),
+    ("singapore", ("singapore",)),
+    ("canada", ("canada", "toronto", "vancouver", "montreal")),
+]
+
+
+def _detect_countries(text: str) -> set[str]:
+    tl = (text or "").lower()
+    found: set[str] = set()
+    for country, terms in _LOC_ALIAS_GROUPS:
+        for t in terms:
+            if len(t) <= 3:
+                if re.search(rf"(?<![a-z]){re.escape(t)}(?![a-z])", tl):
+                    found.add(country)
+                    break
+            elif t in tl:
+                found.add(country)
+                break
+    return found
+
+
+def _human_posted_ago(dt: datetime, now: datetime) -> str:
+    secs = max(0, int((now - dt).total_seconds()))
+    mins = secs // 60
+    if mins < 60:
+        return "Today" if mins < 10 else f"{mins}m ago"
+    hours = mins // 60
+    if hours < 24:
+        return f"{hours}h ago"
+    days = hours // 24
+    if days == 1:
+        return "1d ago"
+    if days < 30:
+        return f"{days}d ago"
+    return f"{max(1, days // 30)}mo ago"
+
+
+def _profile_keywords(profile: CandidateProfile) -> tuple[set[str], set[str]]:
+    stop = {"and", "the", "for", "with", "senior", "staff", "lead", "principal", "junior", "engineer", "engineering", "developer", "manager", "specialist", "system", "systems"}
+    role_tokens: set[str] = set()
+    for txt in [*(profile.target_roles or []), profile.headline or ""]:
+        for tok in re.findall(r"[a-z0-9+#]{2,}", str(txt).lower()):
+            if tok not in stop:
+                role_tokens.add(tok)
+    skill_tokens: set[str] = set()
+    for sk in (profile.skills_json or []):
+        name = sk.get("name", "") if isinstance(sk, dict) else str(sk)
+        nl = name.strip().lower()
+        if len(nl) >= 2:
+            skill_tokens.add(nl)
+    return role_tokens, skill_tokens
+
+
+def compute_job_match_pct(
+    job: CanonicalJob,
+    profile: CandidateProfile,
+    now: datetime,
+    *,
+    role_tokens: set[str] | None = None,
+    skill_tokens: set[str] | None = None,
+    user_countries: set[str] | None = None,
+    user_cities: set[str] | None = None,
+) -> tuple[float, int]:
+    from app.ai.llm_router import cosine_similarity
+
+    vec_sim = 0.0
+    if job.embedding is not None and profile.profile_embedding is not None:
+        vec_sim = cosine_similarity(list(job.embedding), list(profile.profile_embedding))
+
+    if role_tokens is None or skill_tokens is None:
+        role_tokens, skill_tokens = _profile_keywords(profile)
+    title_l = (job.title or "").lower()
+    desc_l = (job.description_raw or "").lower()
+    blob_l = f"{title_l} {desc_l}"
+
+    title_hits = sum(1 for tok in role_tokens if tok in title_l) if role_tokens else 0
+    role_ratio = min(1.0, title_hits / max(1, min(len(role_tokens), 2))) if role_tokens else 0.0
+    exact_role_hit = any(
+        str(r).strip().lower() in title_l
+        for r in (profile.target_roles or [])
+        if len(str(r).strip()) >= 5
+    )
+    if exact_role_hit:
+        role_ratio = 1.0
+
+    skill_hits = 0
+    if skill_tokens:
+        for sk in list(skill_tokens)[:15]:
+            if len(sk) <= 3:
+                if re.search(rf"(?<![a-z0-9]){re.escape(sk)}(?![a-z0-9])", blob_l):
+                    skill_hits += 1
+            elif sk in blob_l:
+                skill_hits += 1
+        skill_ratio = min(1.0, skill_hits / max(1, min(len(skill_tokens), 4)))
+    else:
+        skill_ratio = 0.0
+
+    kw_score = 0.60 * role_ratio + 0.40 * skill_ratio
+
+    if user_countries is None:
+        loc_blob = " ".join(str(x) for x in (profile.target_locations or []))
+        user_countries = _detect_countries(loc_blob)
+    if user_cities is None:
+        user_cities = {
+            str(x).strip().lower()
+            for x in (profile.target_locations or [])
+            if str(x).strip() and str(x).strip().lower() not in ("remote", "hybrid", "onsite")
+        }
+        if "bengaluru" in user_cities:
+            user_cities.add("bangalore")
+        if "bangalore" in user_cities:
+            user_cities.add("bengaluru")
+
+    job_loc_blob = f"{job.location_raw or ''} {job.location_country or ''}".lower()
+    job_countries = _detect_countries(job_loc_blob)
+    wants_remote = not (profile.work_modes or []) or any(str(w).lower() == "remote" for w in (profile.work_modes or []))
+
+    if any(c in job_loc_blob for c in user_cities if len(c) >= 3):
+        loc_score = 1.0
+    elif user_countries and (job_countries & user_countries):
+        loc_score = 0.85
+    elif job.work_mode == "remote":
+        loc_score = 0.70 if wants_remote else 0.35
+    elif user_countries and job_countries and not (job_countries & user_countries):
+        loc_score = -0.35
+    elif not user_countries:
+        loc_score = 0.40
+    else:
+        loc_score = 0.25
+
+    age_h = max(0.0, (now - job.first_seen_at).total_seconds() / 3600.0)
+    fresh_score = 1.0 if age_h <= 24 else (0.6 if age_h <= 72 else (0.3 if age_h <= 168 else 0.0))
+
+    raw = 0.38 * vec_sim + 0.37 * kw_score + 0.20 * loc_score + 0.05 * fresh_score
+    pct = int(round(max(12.0, min(98.0, 22.0 + raw * 82.0))))
+    return raw, pct
+
+
 def serialize_job(
     job: CanonicalJob,
     now: datetime | None = None,
     eval_score: float | None = None,
     app_stage: str | None = None,
+    match_pct: int | None = None,
+    posted_ago: str | None = None,
 ) -> CanonicalJobOut:
     now = now or datetime.now(UTC)
     comp = job.company
@@ -144,6 +293,8 @@ def serialize_job(
         sources=[JobSourceOut.model_validate(s) for s in (job.sources or [])],
         user_eval_score=eval_score,
         user_application_stage=app_stage,
+        match_pct=match_pct,
+        posted_ago=posted_ago if posted_ago is not None else _human_posted_ago(job.first_seen_at, now),
     )
 
 
@@ -154,12 +305,16 @@ async def list_jobs(
     fresh_2h: bool = False,
     work_mode: str | None = None,
     country: str | None = None,
+    location: str | None = None,
     status_filter: str = Query(default="live", alias="status"),
-    ats_direct_only: bool = False,
     verified_employer_only: bool = False,
     watchlist_only: bool = False,
     strong_fit_only: bool = False,
-    apply_deal_breakers: bool = True,
+    saved_only: bool = False,
+    ats_direct_only: bool = False,
+    apply_deal_breakers: bool = False,
+    min_match: int | None = Query(default=None, ge=0, le=99),
+    sort: str = Query(default="best_match"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -170,19 +325,27 @@ async def list_jobs(
         .join(Company, CanonicalJob.company_id == Company.id)
         .options(selectinload(CanonicalJob.company), selectinload(CanonicalJob.sources))
     )
-    count_stmt = select(func.count(CanonicalJob.id)).join(
-        Company, CanonicalJob.company_id == Company.id
-    )
 
     conditions = []
     if status_filter and status_filter != "all":
         conditions.append(CanonicalJob.status == status_filter)
     if fresh_2h:
-        conditions.append(CanonicalJob.first_seen_at >= now - timedelta(hours=2))
+        conditions.append(CanonicalJob.first_seen_at >= now - timedelta(hours=24))
     if work_mode:
         conditions.append(CanonicalJob.work_mode == work_mode)
     if country:
         conditions.append(func.lower(CanonicalJob.location_country) == country.strip().lower())
+    if location and location.strip():
+        loc_q = location.strip()
+        loc_aliases = [loc_q]
+        if loc_q.lower() in ("bengaluru", "bangalore"):
+            loc_aliases = ["bengaluru", "bangalore"]
+        loc_conds = [CanonicalJob.location_raw.ilike(f"%{a}%") for a in loc_aliases] + [
+            CanonicalJob.location_country.ilike(f"%{a}%") for a in loc_aliases
+        ]
+        if loc_q.lower() == "remote":
+            loc_conds.append(CanonicalJob.work_mode == "remote")
+        conditions.append(or_(*loc_conds))
     if verified_employer_only:
         conditions.append(Company.is_verified_employer.is_(True))
     if ats_direct_only:
@@ -198,30 +361,40 @@ async def list_jobs(
         )
 
     user = await _optional_user(request, db)
+    prof: CandidateProfile | None = None
     watch_ids: set[UUID] = set()
     if user:
         watch_ids = set(
             (await db.execute(select(CompanyWatchlist.company_id).where(CompanyWatchlist.user_id == user.id))).scalars().all()
         )
-        if apply_deal_breakers:
-            prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
-            if prof:
-                db_rules = prof.deal_breakers_json or {}
-                excl_kws = [str(k).strip() for k in (db_rules.get("exclude_keywords") or prof.exclude_keywords or []) if str(k).strip()]
-                for kw in excl_kws[:8]:
-                    pat_kw = f"%{kw}%"
-                    conditions.append(~CanonicalJob.title.ilike(pat_kw))
-                    conditions.append(~CanonicalJob.description_raw.ilike(pat_kw))
-                if db_rules.get("exclude_agencies"):
-                    for ag in ("staffing agency", "recruiting agency", "talent agency"):
-                        conditions.append(~CanonicalJob.description_raw.ilike(f"%{ag}%"))
-                if prof.min_salary:
-                    conditions.append(or_(CanonicalJob.salary_max.is_(None), CanonicalJob.salary_max >= prof.min_salary))
+        prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+        if prof and apply_deal_breakers:
+            db_rules = prof.deal_breakers_json or {}
+            excl_kws = [str(k).strip() for k in (db_rules.get("exclude_keywords") or prof.exclude_keywords or []) if str(k).strip()]
+            for kw in excl_kws[:8]:
+                pat_kw = f"%{kw}%"
+                conditions.append(~CanonicalJob.title.ilike(pat_kw))
+                conditions.append(~CanonicalJob.description_raw.ilike(pat_kw))
+            if db_rules.get("exclude_agencies"):
+                for ag in ("staffing agency", "recruiting agency", "talent agency"):
+                    conditions.append(~CanonicalJob.description_raw.ilike(f"%{ag}%"))
+            if prof.min_salary:
+                conditions.append(or_(CanonicalJob.salary_max.is_(None), CanonicalJob.salary_max >= prof.min_salary))
 
     if watchlist_only:
         if not watch_ids:
             return JobFeedResponse(items=[], total=0, limit=limit, offset=offset)
         conditions.append(CanonicalJob.company_id.in_(watch_ids))
+
+    if saved_only:
+        if not user:
+            return JobFeedResponse(items=[], total=0, limit=limit, offset=offset)
+        saved_ids = (
+            await db.execute(select(Application.canonical_job_id).where(Application.user_id == user.id))
+        ).scalars().all()
+        if not saved_ids:
+            return JobFeedResponse(items=[], total=0, limit=limit, offset=offset)
+        conditions.append(CanonicalJob.id.in_(saved_ids))
 
     if strong_fit_only and user:
         strong_ids = (
@@ -239,14 +412,60 @@ async def list_jobs(
 
     if conditions:
         stmt = stmt.where(*conditions)
-        count_stmt = count_stmt.where(*conditions)
 
-    total = (await db.execute(count_stmt)).scalar_one()
-    jobs = (
-        await db.execute(
-            stmt.order_by(CanonicalJob.first_seen_at.desc()).offset(offset).limit(limit)
-        )
-    ).scalars().all()
+    use_best_match = (sort or "best_match").lower() != "newest" and prof is not None and (
+        bool(prof.target_roles) or bool(prof.skills_json) or prof.profile_embedding is not None
+    )
+
+    match_map: dict[UUID, int] = {}
+    if use_best_match and prof is not None:
+        all_candidates = (
+            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc()).limit(500))
+        ).scalars().all()
+        role_tokens, skill_tokens = _profile_keywords(prof)
+        loc_blob = " ".join(str(x) for x in (prof.target_locations or []))
+        user_countries = _detect_countries(loc_blob)
+        user_cities = {
+            str(x).strip().lower()
+            for x in (prof.target_locations or [])
+            if str(x).strip() and str(x).strip().lower() not in ("remote", "hybrid", "onsite")
+        }
+        if "bengaluru" in user_cities:
+            user_cities.add("bangalore")
+        if "bangalore" in user_cities:
+            user_cities.add("bengaluru")
+
+        scored: list[tuple[float, datetime, int, CanonicalJob]] = []
+        for j in all_candidates:
+            raw_sc, pct = compute_job_match_pct(
+                j,
+                prof,
+                now,
+                role_tokens=role_tokens,
+                skill_tokens=skill_tokens,
+                user_countries=user_countries,
+                user_cities=user_cities,
+            )
+            if min_match is not None and pct < min_match:
+                continue
+            scored.append((raw_sc, j.first_seen_at, pct, j))
+        scored.sort(key=lambda tup: (tup[0], tup[1]), reverse=True)
+        total = len(scored)
+        page_rows = scored[offset : offset + limit]
+        jobs = [tup[3] for tup in page_rows]
+        match_map = {tup[3].id: tup[2] for tup in page_rows}
+    else:
+        count_stmt = select(func.count(CanonicalJob.id)).join(Company, CanonicalJob.company_id == Company.id)
+        if conditions:
+            count_stmt = count_stmt.where(*conditions)
+        total = int((await db.execute(count_stmt)).scalar_one() or 0)
+        jobs = (
+            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc()).offset(offset).limit(limit))
+        ).scalars().all()
+        if prof is not None:
+            for j in jobs:
+                _, pct = compute_job_match_pct(j, prof, now)
+                match_map[j.id] = pct
 
     eval_map: dict[UUID, float] = {}
     app_map: dict[UUID, str] = {}
@@ -274,7 +493,13 @@ async def list_jobs(
     return JobFeedResponse(
         items=[
             (lambda dto: (dto.trust_pills.append("Watchlisted") if j.company_id in watch_ids and "Watchlisted" not in dto.trust_pills else None) or dto)(
-                serialize_job(j, now=now, eval_score=eval_map.get(j.id), app_stage=app_map.get(j.id))
+                serialize_job(
+                    j,
+                    now=now,
+                    eval_score=eval_map.get(j.id),
+                    app_stage=app_map.get(j.id),
+                    match_pct=match_map.get(j.id),
+                )
             )
             for j in jobs
         ],
@@ -315,6 +540,17 @@ async def create_saved_search(
     db.add(row)
     await db.commit()
     await db.refresh(row)
+    try:
+        from app.workers.tasks import enqueue_ai_task, set_ai_task_state
+
+        fq = str((payload.filters_json or {}).get("q") or payload.name).strip()
+        floc = str((payload.filters_json or {}).get("location") or "").strip()
+        if len(fq) >= 2:
+            tid = str(uuid4())
+            await set_ai_task_state(tid, {"task_id": tid, "user_id": str(user.id), "status": "queued", "stage": f"Searching live boards for {fq}...", "started_at": time.time()})
+            await enqueue_ai_task("task_discover_query", tid, str(user.id), fq, floc, (payload.filters_json or {}).get("work_mode"), False)
+    except Exception:
+        pass
     return SavedSearchOut.model_validate(row)
 
 
@@ -459,6 +695,54 @@ async def trigger_jobspy_scrape(
         "warnings": outcome.warnings,
         "alerts_dispatched": alerts,
     }
+
+
+
+@router.post("/discover-now")
+async def trigger_discover_now(
+    payload: dict,
+    user: User = Depends(get_current_user),
+):
+    from app.core.rate_limit import check_rate_limit
+    from app.workers.tasks import enqueue_ai_task, set_ai_task_state
+
+    allowed, _ = await check_rate_limit(f"discover_now:{user.id}", 6, 3600)
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Live search limit reached (6/hour). Try again shortly.")
+
+    query = str(payload.get("query") or "").strip()
+    location = str(payload.get("location") or "").strip()
+    work_mode = payload.get("work_mode")
+    force = bool(payload.get("force", False))
+    if len(query) < 2:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Enter at least 2 characters to search live job boards.")
+
+    task_id = str(uuid4())
+    stage = f"Searching live boards for {query}" + (f" in {location}" if location else "") + "..."
+    await set_ai_task_state(
+        task_id,
+        {"task_id": task_id, "user_id": str(user.id), "status": "queued", "stage": stage, "started_at": time.time()},
+    )
+    await set_user_discovery_status(
+        user.id,
+        {"task_id": task_id, "status": "queued", "stage": stage, "query": query, "location": location},
+    )
+    await enqueue_ai_task("task_discover_query", task_id, str(user.id), query, location, work_mode, force)
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            "task_id": task_id,
+            "status": "queued",
+            "stage": stage,
+            "poll_url": f"/api/v1/jobs/tasks/{task_id}",
+        },
+    )
+
+
+@router.get("/discover-status")
+async def get_discover_status(user: User = Depends(get_current_user)) -> dict:
+    st = await get_user_discovery_status(user.id)
+    return st or {"status": "idle"}
 
 
 @router.get("/tasks/{task_id}")

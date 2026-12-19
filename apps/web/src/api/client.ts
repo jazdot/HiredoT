@@ -132,6 +132,48 @@ export const api = {
       body: fd,
     });
   },
+  parseResumeAsync: async (
+    file: File,
+    opts?: {
+      onPreview?: (preview: ParsedResumeDraftDTO) => void;
+      onProgress?: (stage: string, elapsedMs: number) => void;
+    }
+  ): Promise<ParsedResumeDraftDTO> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const acc = await rawRequest<{
+      task_id: string;
+      status: string;
+      stage: string;
+      poll_url: string;
+      preview: ParsedResumeDraftDTO;
+    }>("/api/v1/onboarding/parse-resume?async_mode=true", {
+      method: "POST",
+      body: fd,
+    });
+    if (acc.preview && opts?.onPreview) {
+      opts.onPreview(acc.preview);
+    }
+    const t0 = Date.now();
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        const poll = await rawRequest<{
+          status: string;
+          stage: string;
+          elapsed_ms: number;
+          result?: ParsedResumeDraftDTO;
+          error?: string;
+        }>(acc.poll_url);
+        opts?.onProgress?.(poll.stage || "Reading your resume with AI...", poll.elapsed_ms || Date.now() - t0);
+        if (poll.status === "completed" && poll.result) return poll.result;
+        if (poll.status === "failed") return acc.preview;
+      } catch {
+        break;
+      }
+    }
+    return acc.preview;
+  },
   patchCandidateOnboarding: (body: CandidateOnboardingPatchDTO) =>
     rawRequest<CandidateOnboardingResponseDTO>("/api/v1/onboarding/candidate", {
       method: "PATCH",
@@ -189,6 +231,10 @@ export const api = {
     watchlist_only?: boolean;
     strong_fit_only?: boolean;
     apply_deal_breakers?: boolean;
+    saved_only?: boolean;
+    location?: string;
+    min_match?: number;
+    sort?: "best_match" | "newest";
     limit?: number;
     offset?: number;
     [k: string]: string | boolean | number | undefined;
@@ -201,6 +247,25 @@ export const api = {
     });
     return rawRequest<JobFeedResponseDTO>(`/api/v1/jobs?${qs.toString()}`);
   },
+  discoverNow: (body: { query: string; location?: string; work_mode?: string; force?: boolean }) =>
+    rawRequest<{ task_id: string; status: string; stage: string; poll_url: string }>("/api/v1/jobs/discover-now", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getDiscoverStatus: () =>
+    rawRequest<{
+      task_id?: string;
+      status: string;
+      stage?: string;
+      jobs_new?: number;
+      jobs_found?: number;
+      query?: string;
+      location?: string;
+    }>("/api/v1/jobs/discover-status"),
+  pollJobTask: (taskId: string) =>
+    rawRequest<{ task_id: string; status: string; stage: string; elapsed_ms: number; result?: Record<string, unknown>; error?: string }>(
+      `/api/v1/jobs/tasks/${taskId}`
+    ),
   getJob: (id: string) => rawRequest<CanonicalJobDTO>(`/api/v1/jobs/${id}`),
   captureJob: (body: JobCaptureRequestDTO) =>
     rawRequest<JobCaptureResponseDTO>("/api/v1/jobs/capture", {

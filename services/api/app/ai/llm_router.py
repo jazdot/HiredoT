@@ -41,6 +41,7 @@ FEATURE_GENERATION_DEFAULTS: dict[str, tuple[float, int]] = {
     "draft_answers": (0.2, 420),
     "cv_tailor": (0.1, 750),
     "gambit_pitch": (0.1, 450),
+    "resume_parse": (0.0, 750),
 }
 
 _SLOT_LOCK_KEY = "hiredot:llm:slot_lock"
@@ -214,14 +215,16 @@ def is_email_allowed_for_lab_llm(
     return (email or "").strip().lower() in allowlist
 
 
-async def resolve_user_llm_config(db: AsyncSession, user_id: UUID) -> ResolvedLlmConfig:
+async def resolve_user_llm_config(db: AsyncSession, user_id: UUID, *, allow_lab_override: bool = False) -> ResolvedLlmConfig:
     settings = get_settings()
     user_row = (
         await db.execute(
             select(User.email, User.allow_lab_llm, User.role, User.preferences_json).where(User.id == user_id)
         )
     ).first()
-    if user_row:
+    if allow_lab_override:
+        lab_allowed = True
+    elif user_row:
         lab_allowed = is_email_allowed_for_lab_llm(
             user_row.email,
             allow_lab_llm=user_row.allow_lab_llm,
@@ -362,11 +365,12 @@ async def generate_embeddings_batch(
     texts: list[str],
     *,
     batch_size: int = 16,
+    allow_system_embed: bool = False,
 ) -> tuple[list[list[float]], str]:
     """Generate 768-dim embeddings in chunks (default 16 for ONNX INT8 :8005) with fallback."""
     if not texts:
         return [], "none"
-    cfg = await resolve_user_llm_config(db, user_id)
+    cfg = await resolve_user_llm_config(db, user_id, allow_lab_override=allow_system_embed)
     if (
         (not cfg.api_key and cfg.provider not in ("ollama",))
         or (cfg.provider == "deterministic")
@@ -459,11 +463,12 @@ async def call_structured_llm(
     use_deep: bool = False,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    allow_onboarding_parse_override: bool = False,
     completion_fn: Any = None,
 ) -> tuple[T | None, str, dict]:
     """Invoke LiteLLM with Redis fairness lock, rag_mode=off, GBNF json_schema, and 1 self-healing retry."""
     settings = get_settings()
-    cfg = await resolve_user_llm_config(db, user_id)
+    cfg = await resolve_user_llm_config(db, user_id, allow_lab_override=allow_onboarding_parse_override)
     await check_monthly_budget(db, user_id, cfg.monthly_budget_usd)
 
     selected_model = cfg.model_deep if use_deep else cfg.model_fast

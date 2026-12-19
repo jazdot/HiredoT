@@ -365,7 +365,13 @@ export function SettingsPage() {
               </div>
             )}
 
-            <details className="rounded-xl bg-canvas/60 border border-borderSubtle p-3 group" data-testid="byok-drawer">
+            <details className="rounded-2xl bg-canvas/60 border border-borderSubtle p-4 group" data-testid="advanced-settings-accordion">
+              <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
+                <span>Advanced (BYOK, API Keys &amp; Data)</span>
+                <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-4 pt-4 mt-3 border-t border-borderSubtle">
+            <details className="rounded-xl bg-surface border border-borderSubtle p-3 group" data-testid="byok-drawer">
               <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
                 <span>Use Your Own AI Key (BYOK)</span>
                 <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
@@ -422,11 +428,7 @@ export function SettingsPage() {
                 ))}
               </form>
             </details>
-          </Card>
-
-          <Card className="p-5 space-y-3">
-            <h2 className="text-sm font-bold text-inkPrimary">Data &amp; Integrations</h2>
-            <details className="rounded-xl bg-canvas/60 border border-borderSubtle p-3 group" data-testid="developer-integrations-drawer">
+            <details className="rounded-xl bg-surface border border-borderSubtle p-3 group" data-testid="developer-integrations-drawer">
               <summary className="cursor-pointer text-xs font-semibold text-inkPrimary flex items-center justify-between list-none">
                 <span>Developer &amp; Integrations</span>
                 <ChevronDown className="w-4 h-4 text-inkMuted transition-transform group-open:rotate-180" />
@@ -494,16 +496,13 @@ export function SettingsPage() {
                 )}
               </div>
             </details>
+              </div>
+            </details>
           </Card>
         </div>
       )}
 
-      <Card className="p-4 max-w-3xl flex items-center justify-between">
-        <span className="text-xs text-inkSecondary">{user?.email}</span>
-        <Button type="button" size="sm" variant="ghost" pill onClick={async () => { await logout(); navigate("/login"); }}>
-          <LogOut className="w-3.5 h-3.5" /> Sign Out
-        </Button>
-      </Card>
+
     </div>
   );
 }

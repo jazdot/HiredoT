@@ -169,7 +169,20 @@ export function OnboardingFlow({
   });
 
   const parseMut = useMutation({
-    mutationFn: (file: File) => api.parseResume(file),
+    mutationFn: (file: File) =>
+      api.parseResumeAsync(file, {
+        onPreview: (prev) => {
+          if (prev.headline) setHeadline(prev.headline);
+          if (prev.domain) setDomain(prev.domain);
+          if (prev.seniority_band) setSeniority(prev.seniority_band);
+          if (prev.years_experience != null) setYearsExp(String(prev.years_experience));
+          if (prev.skills?.length) setSkills(prev.skills);
+          if (prev.target_roles?.length) setTargetRoles(prev.target_roles);
+          if (prev.preferred_locations?.length) setLocationsText(prev.preferred_locations.join(", "));
+          setParseStatus("Reading your resume with AI…");
+        },
+        onProgress: (stage) => setParseStatus(stage),
+      }),
     onSuccess: (draft) => {
       if (draft.headline) setHeadline(draft.headline);
       if (draft.domain) setDomain(draft.domain);
@@ -177,6 +190,7 @@ export function OnboardingFlow({
       if (draft.years_experience != null) setYearsExp(String(draft.years_experience));
       if (draft.skills?.length) setSkills(draft.skills);
       if (draft.target_roles?.length) setTargetRoles(draft.target_roles);
+      if (draft.preferred_locations?.length) setLocationsText(draft.preferred_locations.join(", "));
       setParseStatus(`Parsed ${draft.skills.length} skills & ${draft.experiences.length} experience blocks.`);
     },
     onError: (err) => setParseStatus((err as Error).message),
@@ -322,7 +336,7 @@ export function OnboardingFlow({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-xl font-bold text-inkPrimary">
-              {chosenRole === "employer" ? "Employer Studio Calibration" : "Candidate Workspace Calibration"}
+              {chosenRole === "employer" ? "Set up your company" : "Start with your resume"}
             </h1>
             {user?.role !== "admin" && user?.role !== "guest" && (
               <button
@@ -501,14 +515,14 @@ export function OnboardingFlow({
                   className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
                   onClick={() => setStep(2)}
                 >
-                  <span>Next: Target Compass</span>
+                  <span>Next: Roles & Cities</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </Button>
               </div>
             </Card>
           )}
 
-          {/* CANDIDATE STEP 2 of 3: Target Compass */}
+          {/* CANDIDATE STEP 2 of 3: What are you looking for? */}
           {step === 2 && chosenRole === "candidate" && (
             <Card className="p-5 sm:p-6 space-y-5">
               <div>
@@ -641,7 +655,7 @@ export function OnboardingFlow({
                   className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
                   onClick={() => setStep(3)}
                 >
-                  <span>Next: Dream Watchlist</span>
+                  <span>Next: Companies & Launch</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </Button>
               </div>
@@ -742,7 +756,7 @@ export function OnboardingFlow({
                       }}
                     >
                       <Rocket className="w-4 h-4 shrink-0" />
-                      <span>{candFinishMut.isPending ? "Re-embedding ONNX Profile..." : "Save & Launch Cockpit"}</span>
+                      <span>{candFinishMut.isPending ? "Re-embedding ONNX Profile..." : "Find My Matches Cockpit"}</span>
                     </Button>
                   </div>
                 </>
@@ -752,7 +766,7 @@ export function OnboardingFlow({
                     <Sparkles className="w-6 h-6" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-inkPrimary">Calibration Complete &amp; Profile Embedded</h2>
+                    <h2 className="text-lg font-bold text-inkPrimary">You're all set!</h2>
                     <p className="text-xs text-inkSecondary mt-1 font-mono tabular-nums">
                       {launchResult.matched_jobs_count} live roles indexed · {launchResult.fresh_jobs_count} fresh &lt;2h ·{" "}
                       {launchResult.readiness_score}% ready
