@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Sparkles, X } from "lucide-react";
+import { Check, Mail, SlidersHorizontal, UserCheck, X } from "lucide-react";
 import { api } from "../api/client";
 import { Button } from "./ui";
 
@@ -16,29 +16,29 @@ const MODULE_META: Record<
   { pillText: string; sheetTitle: string; sheetDesc: string }
 > = {
   feed_comp: {
-    pillText: "Calibrate salary floor & notice period (20s)",
+    pillText: "Add salary & notice period",
     sheetTitle: "Salary Floor, Notice & Work Auth",
-    sheetDesc: "Ranks and filters feed roles against your real floor.",
+    sheetDesc: "Ranks and filters jobs against your real floor.",
   },
   eval_rules: {
-    pillText: "Set deal-breakers & min fit threshold",
+    pillText: "Set job deal-breakers",
     sheetTitle: "Deal-Breakers & Fit Threshold",
     sheetDesc: "Automatically flags agency posts and excluded stacks.",
   },
   studio_proof: {
-    pillText: "Verify phone, city & links for Typst PDF",
-    sheetTitle: "Sync Contact Header & Autofill Bundle",
-    sheetDesc: "Populates Typst CV header and Chromium Extension autofill.",
+    pillText: "Add phone & profile links",
+    sheetTitle: "Contact Header & Profile Links",
+    sheetDesc: "Populates your resume PDF header and autofill details.",
   },
   pipeline_sync: {
-    pillText: "Activate zero-miss email & sync tracking",
-    sheetTitle: "Inbound Email Sync & Cadence",
-    sheetDesc: "Enable read-only alias/IMAP detection in Ops → Settings.",
+    pillText: "Connect email tracking",
+    sheetTitle: "Inbound Email Sync",
+    sheetDesc: "Enable read-only inbox detection in Settings.",
   },
   employer_pipeline: {
-    pillText: "Configure hiring pipeline stages & locations",
-    sheetTitle: "Hiring Stages & Team Footprint",
-    sheetDesc: "Customizes candidate funnel stages for your verified roles.",
+    pillText: "Set hiring stages",
+    sheetTitle: "Hiring Stages & Locations",
+    sheetDesc: "Customizes candidate stages for your open roles.",
   },
 };
 
@@ -148,7 +148,13 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
         className="rounded-[16px] px-3.5 py-2.5 bg-goldSoft/65 border border-gold/35 flex items-center justify-between gap-2.5 min-h-[48px]"
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <Sparkles className="w-4 h-4 text-gold shrink-0" />
+          {moduleId === "studio_proof" ? (
+            <UserCheck className="w-4 h-4 text-gold shrink-0" />
+          ) : moduleId === "pipeline_sync" ? (
+            <Mail className="w-4 h-4 text-gold shrink-0" />
+          ) : (
+            <SlidersHorizontal className="w-4 h-4 text-gold shrink-0" />
+          )}
           <p className="text-xs font-medium text-inkPrimary truncate">{meta.pillText}</p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

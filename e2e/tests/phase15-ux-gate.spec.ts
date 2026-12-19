@@ -81,11 +81,11 @@ test.describe("Phase 15 Gate B — UX Laws, Compact JobCard, 48px Targets & Clea
     const filtersBox = await page.getByRole("button", { name: "Filters" }).boundingBox();
     expect(filtersBox && filtersBox.height >= 44, `Filters button too small: ${filtersBox?.height}`).toBe(true);
 
-    // Check card tap opens drawer + Apply Now >=44px
+    // Check card tap opens drawer + Open Posting >=44px
     await cards.first().click();
-    await expect(page.getByRole("link", { name: /Apply Now/i })).toBeVisible();
-    const applyBox = await page.getByRole("link", { name: /Apply Now/i }).boundingBox();
-    expect(applyBox && applyBox.height >= 44, `Apply Now button too small: ${applyBox?.height}`).toBe(true);
+    await expect(page.getByRole("link", { name: /Open Posting/i })).toBeVisible();
+    const applyBox = await page.getByRole("link", { name: /Open Posting/i }).boundingBox();
+    expect(applyBox && applyBox.height >= 44, `Open Posting button too small: ${applyBox?.height}`).toBe(true);
     await page.getByLabel("Close evaluation drawer").click();
 
     // 3. Check forbidden strings + zero overflow across all routes x 390/980/1440 x Light/Dark

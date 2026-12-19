@@ -422,3 +422,25 @@ describe("Phase 13 Chrono Logo, HorizontalScrollStrip & Role Segregation", () =>
     expect(container.querySelector(".no-scrollbar")).not.toBeNull();
   });
 });
+
+import fs from "node:fs";
+import path from "node:path";
+
+describe("Phase 16 Zero-Sparkle Gate", () => {
+  it("contains zero Sparkles icons or sparkle emojis anywhere in apps/web/src", () => {
+    const srcDir = path.resolve(__dirname);
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|tsx|css|js|jsx)$/.test(entry.name) && entry.name !== "App.test.tsx") {
+          const txt = fs.readFileSync(full, "utf8");
+          if (/Sparkles|Sparkle|✨/.test(txt)) hits.push(full);
+        }
+      }
+    };
+    walk(srcDir);
+    expect(hits).toEqual([]);
+  });
+});

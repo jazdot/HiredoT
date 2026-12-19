@@ -313,15 +313,22 @@ function handleVerifyCv(body) {
       parseTailoredExperience(structurePayload)
     );
 
+    const normalizeClaimValue = (raw) => {
+      if (raw == null) return "";
+      if (typeof raw === "string") return raw.trim();
+      if (Array.isArray(raw)) return raw.map(normalizeClaimValue).filter(Boolean).join(", ");
+      if (typeof raw === "object") return normalizeClaimValue(raw.value ?? raw.claim ?? raw.text ?? raw.snippet ?? "");
+      return String(raw).trim();
+    };
     const offendingClaims = [
-      ...(factReport.invented || []).map((m) => ({ kind: "invented_metric", value: m })),
+      ...(factReport.invented || []).map((m) => ({ kind: "invented_metric", value: normalizeClaimValue(m) })),
       ...(factReport.unsupportedFacts || []).map((f) => ({
         kind: f.kind || "unsupported_fact",
-        value: f.value || f.claim || String(f),
+        value: normalizeClaimValue(f.value ?? f.claim ?? f.snippet ?? ""),
         line: f.line ?? null,
       })),
-      ...(factReport.forbidden || []).map((p) => ({ kind: "forbidden_phrase", value: p })),
-    ];
+      ...(factReport.forbidden || []).map((p) => ({ kind: "forbidden_phrase", value: normalizeClaimValue(p) })),
+    ].filter((c) => c.value && c.value !== "[]" && c.value !== "{}");
 
     const passed = factReport.verdict !== "block";
     return {

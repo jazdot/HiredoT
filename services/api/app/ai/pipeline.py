@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.ai.calibration import build_job_embedding_text, calibrate_evaluation_score, sanitize_jd_for_inference
+from app.ai.geo import is_staffing_agency, locations_compatible
+from app.ai.matching import compute_canonical_match
 from app.ai.llm_router import (
     call_structured_llm,
     cosine_similarity,
@@ -104,17 +106,19 @@ async def run_stage1_triage(
     if profile.work_modes and job.work_mode not in profile.work_modes:
         reasons.append(f"Work mode mismatch: {job.work_mode} not in {profile.work_modes}")
 
-    if (
-        profile.target_locations
-        and job.work_mode != "remote"
-        and job.location_country
-        and not any(
-            loc.lower() in (job.location_country or "").lower()
-            or loc.lower() in (job.location_raw or "").lower()
-            for loc in profile.target_locations
+    if profile.target_locations and (job.location_raw or job.location_country):
+        wants_remote = not (profile.work_modes or []) or any(
+            str(w).lower() == "remote" for w in (profile.work_modes or [])
         )
-    ):
-        reasons.append(f"Location mismatch: {job.location_raw or job.location_country}")
+        geo_status, _geo_score, _geo_label = locations_compatible(
+            profile.target_locations,
+            job.location_raw,
+            job.location_country,
+            job.work_mode,
+            wants_remote=wants_remote,
+        )
+        if geo_status == "mismatch":
+            reasons.append(f"Location mismatch: {job.location_raw or job.location_country}")
 
     if (
         profile.min_salary is not None
@@ -355,9 +359,13 @@ def _assemble_compact_to_8block(
             salary_summary=(
                 f"{job.salary_currency or 'USD'} {job.salary_min or '?'} - {job.salary_max or '?'}"
                 if (job.salary_min or job.salary_max)
-                else compact.comp_benchmark
+                else (compact.comp_benchmark or "Not disclosed in posting")
             ),
-            market_context=compact.comp_benchmark,
+            market_context=(
+                compact.comp_benchmark
+                if (job.salary_min or job.salary_max) and compact.comp_benchmark
+                else ""
+            ),
         ),
         tailoring_plan=TailoringPlanBlock(
             elevate_bullets=compact.tailoring_plan[:3],
@@ -434,7 +442,7 @@ async def evaluate_job_for_user(
         )
         user_prompt = enforce_prompt_budget(EVAL_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=6500)
 
-        effective_deep = use_deep or (getattr(profile, "preferred_ai_lane", "") == "hiredot-deep")
+        effective_deep = bool(use_deep)
         compact_out, model_used, _meta = await call_structured_llm(
             db,
             user_id=user_id,
@@ -478,7 +486,11 @@ async def evaluate_job_for_user(
         )
     ).scalar_one_or_none()
 
+    cm = compute_canonical_match(job, profile, company_name=company.name if company else "")
     blocks_dict = eval_output.model_dump()
+    blocks_dict["canonical_match_pct"] = cm.match_pct
+    blocks_dict["geo_status"] = cm.geo_status
+    blocks_dict["geo_label"] = cm.geo_label
     if existing:
         existing.stage1_vector_score = triage.vector_score
         existing.stage1_passed = triage.passed

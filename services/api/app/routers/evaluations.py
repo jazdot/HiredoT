@@ -2,8 +2,9 @@
 import time
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, StreamingResponse
+from app.ai.sse_eval import stream_evaluation_sse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -238,3 +239,24 @@ async def create_draft_answers(
         use_deep=req.use_deep,
     )
     return JobEvaluationOut.model_validate(updated)
+
+
+@router.get("/{job_id}/stream")
+async def stream_evaluation(
+    job_id: UUID,
+    request: Request,
+    user: User = Depends(require_candidate_scopes("evaluations:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    job = await db.get(CanonicalJob, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    return StreamingResponse(
+        stream_evaluation_sse(db, user_id=user.id, job=job, request=request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

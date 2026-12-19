@@ -162,7 +162,7 @@ def _inline_json_schema(schema_cls: type[BaseModel]) -> dict[str, Any]:
 
 
 @asynccontextmanager
-async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0) -> AsyncIterator[None]:
+async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0, ttl_seconds: int | None = None) -> AsyncIterator[None]:
     """Distributed Redis concurrency=1 mutex protecting shared 3GPP/DoTrade slots on llm-server."""
     if not enabled:
         yield
@@ -175,7 +175,7 @@ async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0)
         redis = get_redis()
         deadline = time.monotonic() + wait_timeout
         while time.monotonic() < deadline:
-            if await redis.set(_SLOT_LOCK_KEY, token, nx=True, ex=_SLOT_LOCK_TTL_SECONDS):
+            if await redis.set(_SLOT_LOCK_KEY, token, nx=True, ex=(ttl_seconds or _SLOT_LOCK_TTL_SECONDS)):
                 acquired = True
                 break
             await asyncio.sleep(0.5)
@@ -191,7 +191,14 @@ async def acquire_llm_slot(*, enabled: bool = True, wait_timeout: float = 420.0)
     finally:
         if redis is not None:
             try:
-                await redis.eval(_SLOT_RELEASE_LUA, 1, _SLOT_LOCK_KEY, token)
+                await asyncio.shield(redis.eval(_SLOT_RELEASE_LUA, 1, _SLOT_LOCK_KEY, token))
+            except asyncio.CancelledError:
+                try:
+                    asyncio.get_running_loop().create_task(
+                        redis.eval(_SLOT_RELEASE_LUA, 1, _SLOT_LOCK_KEY, token)
+                    )
+                except Exception:
+                    pass
             except Exception:
                 pass
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Sparkles } from "lucide-react";
+import { Check } from "lucide-react";
 import { api } from "../../api/client";
 import { Button, Card, ErrorState, SkeletonList } from "../../components/ui";
 
@@ -169,7 +169,7 @@ export function ProfileSetupPanel() {
             </span>
           )}
           <Button type="submit" size="sm" pill disabled={saveMut.isPending}>
-            <Sparkles className="w-3.5 h-3.5" />
+            <Check className="w-3.5 h-3.5" />
             {saveMut.isPending ? "Saving..." : "Save Changes"}
           </Button>
         </div>
@@ -466,7 +466,7 @@ export function ProfileSetupPanel() {
         >
           <span className="text-xs font-medium text-inkPrimary">Unsaved changes</span>
           <Button type="submit" size="sm" pill disabled={saveMut.isPending}>
-            <Sparkles className="w-3.5 h-3.5" />
+            <Check className="w-3.5 h-3.5" />
             <span>{saveMut.isPending ? "Saving..." : "Save Changes"}</span>
           </Button>
         </div>

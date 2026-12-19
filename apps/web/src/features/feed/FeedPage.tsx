@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import { Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { CanonicalJobDTO } from "../../api/types";
 import { HiredoTLogo } from "../../components/HiredoTLogo";
@@ -303,7 +303,7 @@ export function FeedPage() {
             onClick={() => discoverNowMut.mutate(q.trim())}
             className="shrink-0"
           >
-            <Sparkles className="w-4 h-4" />
+            <Search className="w-4 h-4" />
             Search live boards for &ldquo;{q.trim()}&rdquo;
           </Button>
         </div>
@@ -335,7 +335,7 @@ export function FeedPage() {
           action={
             q.trim().length >= 2 ? (
               <Button pill onClick={() => discoverNowMut.mutate(q.trim())}>
-                <Sparkles className="w-4 h-4" />
+                <Search className="w-4 h-4" />
                 Search live boards for &ldquo;{q.trim()}&rdquo;
               </Button>
             ) : (

@@ -20,7 +20,10 @@ from app.ingestion.liveness import check_and_update_job_liveness, dispatch_first
 from app.models.auth import User
 from app.ai.llm_router import generate_embedding, generate_embeddings_batch
 from app.ai.calibration import build_job_embedding_text
+from app.ai.geo import is_staffing_agency
+from app.ai.matching import BEST_MATCH_MIN_PCT, compute_canonical_match, extract_profile_skills
 from app.ai.pipeline import _profile_to_text
+from app.ingestion.role_taxonomy import detect_domain_bucket
 from app.models.jobs import CanonicalJob, Company, CompanyWatchlist, IngestionRun
 from app.models.profile import CandidateProfile
 from app.models.pipeline import Application, ApplicationEvent, JobEvaluation, SavedSearch
@@ -314,6 +317,7 @@ async def list_jobs(
     ats_direct_only: bool = False,
     apply_deal_breakers: bool = False,
     min_match: int | None = Query(default=None, ge=0, le=99),
+    include_all: bool = Query(default=False),
     sort: str = Query(default="best_match"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -422,33 +426,35 @@ async def list_jobs(
         all_candidates = (
             await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc()).limit(500))
         ).scalars().all()
-        role_tokens, skill_tokens = _profile_keywords(prof)
-        loc_blob = " ".join(str(x) for x in (prof.target_locations or []))
-        user_countries = _detect_countries(loc_blob)
-        user_cities = {
-            str(x).strip().lower()
-            for x in (prof.target_locations or [])
-            if str(x).strip() and str(x).strip().lower() not in ("remote", "hybrid", "onsite")
-        }
-        if "bengaluru" in user_cities:
-            user_cities.add("bangalore")
-        if "bangalore" in user_cities:
-            user_cities.add("bengaluru")
+        from app.ai.matching import _role_tokens
+        pre_skills = extract_profile_skills(prof)
+        pre_role_tokens = _role_tokens(prof)
+        pre_bucket = detect_domain_bucket(getattr(prof, "domain", None), prof.target_roles, pre_skills, prof.headline)
+        enforce_gate = (
+            not include_all
+            and not (q and q.strip())
+            and not saved_only
+            and not watchlist_only
+            and not strong_fit_only
+            and min_match is None
+        )
 
         scored: list[tuple[float, datetime, int, CanonicalJob]] = []
         for j in all_candidates:
-            raw_sc, pct = compute_job_match_pct(
+            cm = compute_canonical_match(
                 j,
                 prof,
                 now,
-                role_tokens=role_tokens,
-                skill_tokens=skill_tokens,
-                user_countries=user_countries,
-                user_cities=user_cities,
+                company_name=j.company.name if j.company else "",
+                pre_bucket=pre_bucket,
+                pre_role_tokens=pre_role_tokens,
+                pre_skills=pre_skills,
             )
-            if min_match is not None and pct < min_match:
+            if enforce_gate and not cm.passes_best_match_gate:
                 continue
-            scored.append((raw_sc, j.first_seen_at, pct, j))
+            if min_match is not None and cm.match_pct < min_match:
+                continue
+            scored.append((cm.raw_score, j.first_seen_at, cm.match_pct, j))
         scored.sort(key=lambda tup: (tup[0], tup[1]), reverse=True)
         total = len(scored)
         page_rows = scored[offset : offset + limit]
@@ -464,8 +470,8 @@ async def list_jobs(
         ).scalars().all()
         if prof is not None:
             for j in jobs:
-                _, pct = compute_job_match_pct(j, prof, now)
-                match_map[j.id] = pct
+                cm = compute_canonical_match(j, prof, now, company_name=j.company.name if j.company else "")
+                match_map[j.id] = cm.match_pct
 
     eval_map: dict[UUID, float] = {}
     app_map: dict[UUID, str] = {}

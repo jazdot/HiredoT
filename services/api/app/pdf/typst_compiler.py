@@ -1,4 +1,5 @@
 """Stage-3 Fact-Locked Resume Tailor, ats-bridge /verify-cv hard gate, Typst PDF compiler, and pypdf verifier."""
+from __future__ import annotations
 from pathlib import Path
 import re
 import subprocess
@@ -12,12 +13,219 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.llm_router import call_structured_llm, log_ai_usage
 from app.ai.prompts.eval_rubric import (
-    CV_TAILOR_SYSTEM_PROMPT,
+    CV_TAILOR_LOCKED_JSON_SCHEMA,
+    CV_TAILOR_LOCKED_SYSTEM_PROMPT,
+    TailoredLockedLLMOutput,
     canonical_master_profile_json,
     clean_and_truncate_jd,
     enforce_prompt_budget,
     wrap_untrusted_jd,
 )
+
+
+class SparseProfileError(ValueError):
+    """Raised when a candidate tries to tailor a resume with zero experiences and zero projects."""
+
+
+_META_PLACEHOLDER_RE = re.compile(
+    r"\s*\(?\s*not\s+specified\s+in\s+master\s*profile\s*\)?\s*",
+    re.IGNORECASE,
+)
+
+
+def _strip_meta_placeholders(text: str) -> str:
+    return re.sub(r"\s{2,}", " ", _META_PLACEHOLDER_RE.sub(" ", str(text or ""))).strip()
+
+
+def _normalize_offending_claims(raw_claims: Any, identity_violations: list[str]) -> list[dict[str, Any]]:
+    def _val_str(v: Any) -> str:
+        if v is None:
+            return ""
+        if isinstance(v, str):
+            return v.strip()
+        if isinstance(v, list):
+            return ", ".join(s for s in (_val_str(x) for x in v) if s)
+        if isinstance(v, dict):
+            return _val_str(v.get("value") or v.get("claim") or v.get("snippet") or "")
+        return str(v).strip()
+
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in (raw_claims or []):
+        if isinstance(item, dict):
+            kind = str(item.get("kind") or "unverified_claim").strip()
+            val = _val_str(item.get("value") or item.get("claim") or item.get("snippet"))
+        else:
+            kind = "unverified_claim"
+            val = _val_str(item)
+        if not val or val in ("[]", "{}"):
+            continue
+        key = (kind, val)
+        if key not in seen:
+            seen.add(key)
+            out.append({"kind": kind, "value": val})
+    for iv in identity_violations:
+        parts = iv.split(":", 1)
+        kind = parts[0]
+        val = parts[1].strip() if len(parts) > 1 else iv.strip()
+        if val and (kind, val) not in seen:
+            seen.add((kind, val))
+            out.append({"kind": kind, "value": val})
+    return out
+
+
+def _profile_raw_skills(profile: CandidateProfile) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for s in (profile.skills_json or []):
+        name = s if isinstance(s, str) else s.get("name", "")
+        clean = str(name).strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            out.append(clean)
+    return out
+
+
+def _format_exp_dates(e: dict[str, Any]) -> str:
+    start_d = str(e.get("start_date") or "").strip()
+    end_d = str(e.get("end_date") or "Present").strip()
+    return str(e.get("dates") or (f"{start_d} - {end_d}" if start_d else "Dates")).strip()
+
+
+def _assemble_locked_tailored(
+    locked: TailoredLockedLLMOutput,
+    profile: CandidateProfile,
+    job: CanonicalJob | None,
+) -> tuple[TailoredResumeContent, dict[str, Any]]:
+    raw_skills = _profile_raw_skills(profile)
+    skill_map = {s.lower(): s for s in raw_skills}
+    jd_lower = (job.description_raw if job else "").lower()
+
+    prioritized: list[str] = []
+    seen_sk: set[str] = set()
+    for cand in locked.prioritized_skills:
+        ck = cand.strip().lower()
+        if ck in skill_map and ck not in seen_sk:
+            prioritized.append(skill_map[ck])
+            seen_sk.add(ck)
+    # Keep remaining profile skills so nothing is dropped
+    for s in raw_skills:
+        if s.lower() not in seen_sk:
+            prioritized.append(s)
+            seen_sk.add(s.lower())
+
+    summary_before = _strip_meta_placeholders(profile.summary or "")
+    summary_after = _strip_meta_placeholders(locked.tailored_summary) or summary_before
+
+    update_by_idx = {u.exp_idx: u.bullets for u in locked.experience_updates}
+    exps: list[TailoredExpItem] = []
+    bullets_changed = 0
+    bullet_diffs: list[dict[str, str]] = []
+    for idx, e in enumerate(profile.experiences_json or []):
+        if not isinstance(e, dict):
+            continue
+        orig_bullets = [_strip_meta_placeholders(b) for b in (e.get("bullets") or []) if _strip_meta_placeholders(b)]
+        cand_bullets = [_strip_meta_placeholders(b) for b in update_by_idx.get(idx, []) if _strip_meta_placeholders(b)]
+        chosen = cand_bullets if cand_bullets else orig_bullets
+        if chosen != orig_bullets:
+            bullets_changed += max(1, sum(1 for a, b in zip(orig_bullets, chosen) if a != b))
+            if orig_bullets and chosen:
+                bullet_diffs.append(
+                    {
+                        "company": str(e.get("company") or ""),
+                        "role": str(e.get("title") or e.get("role") or ""),
+                        "before": orig_bullets[0],
+                        "after": chosen[0],
+                    }
+                )
+        exps.append(
+            TailoredExpItem(
+                company=str(e.get("company") or "Company").strip(),
+                location=str(e.get("location") or "").strip(),
+                role=str(e.get("title") or e.get("role") or "Role").strip(),
+                dates=_format_exp_dates(e),
+                bullets=chosen,
+            )
+        )
+
+    projs = [
+        TailoredProjectItem(
+            name=str(p.get("name") or "Project").strip(),
+            description=_strip_meta_placeholders(p.get("description") or ""),
+            bullets=[_strip_meta_placeholders(b) for b in (p.get("bullets") or []) if _strip_meta_placeholders(b)],
+        )
+        for p in (profile.projects_json or [])
+        if isinstance(p, dict)
+    ]
+
+    skills_promoted = [s for s in prioritized[:8] if s.lower() in jd_lower] if jd_lower else prioritized[:6]
+    change_log = [_strip_meta_placeholders(c) for c in locked.change_log if _strip_meta_placeholders(c)]
+    if not change_log and skills_promoted:
+        change_log.append(f"Promoted {len(skills_promoted)} role-matched skills to the top: {', '.join(skills_promoted[:4])}")
+    if bullets_changed:
+        change_log.append(f"Reordered and sharpened {bullets_changed} experience bullet(s) for relevance")
+    if summary_after != summary_before and summary_after:
+        change_log.append("Refined summary framing to highlight verified role-relevant strengths")
+
+    diff_summary = {
+        "summary_before": summary_before,
+        "summary_after": summary_after,
+        "skills_before": raw_skills[:10],
+        "skills_promoted": skills_promoted,
+        "bullets_changed": bullets_changed,
+        "bullet_diffs": bullet_diffs[:3],
+        "change_log": change_log[:5],
+    }
+    content = TailoredResumeContent(
+        headline=_strip_meta_placeholders(profile.headline or (job.title if job else "Candidate")),
+        summary=summary_after,
+        skills=prioritized,
+        experience=exps,
+        projects=projs,
+    )
+    return content, diff_summary
+
+
+def build_deterministic_diff_summary(
+    profile: CandidateProfile,
+    job: CanonicalJob | None,
+    tailored: TailoredResumeContent,
+) -> dict[str, Any]:
+    raw_skills = _profile_raw_skills(profile)
+    jd_lower = (job.description_raw if job else "").lower()
+    skills_promoted = [s for s in tailored.skills[:10] if s.lower() in jd_lower][:8] if jd_lower else tailored.skills[:6]
+    orig_exps = [e for e in (profile.experiences_json or []) if isinstance(e, dict)]
+    bullets_changed = 0
+    bullet_diffs: list[dict[str, str]] = []
+    for orig, new_e in zip(orig_exps, tailored.experience):
+        ob = [str(b).strip() for b in (orig.get("bullets") or []) if str(b).strip()]
+        nb = [str(b).strip() for b in (new_e.bullets or []) if str(b).strip()]
+        if ob != nb:
+            bullets_changed += max(1, sum(1 for a, b in zip(ob, nb) if a != b))
+            if ob and nb:
+                bullet_diffs.append({"company": new_e.company, "role": new_e.role, "before": ob[0], "after": nb[0]})
+    summary_before = _strip_meta_placeholders(profile.summary or "")
+    summary_after = _strip_meta_placeholders(tailored.summary or "")
+    change_log: list[str] = []
+    if skills_promoted:
+        change_log.append(f"Moved {len(skills_promoted)} matched skill(s) to the top: {', '.join(skills_promoted[:4])}")
+    if raw_skills and tailored.skills[:len(raw_skills)] != raw_skills:
+        change_log.append("Reordered skills section to mirror target role keywords")
+    if bullets_changed:
+        change_log.append(f"Reprioritized {bullets_changed} experience bullet(s) leading with role-relevant terms")
+    if summary_after != summary_before and summary_after:
+        change_log.append("Led summary with your strongest matched skills for this posting")
+    if not change_log:
+        change_log.append("Verified existing MasterProfile content directly against ATS readability rules")
+    return {
+        "summary_before": summary_before,
+        "summary_after": summary_after,
+        "skills_before": raw_skills[:10],
+        "skills_promoted": skills_promoted,
+        "bullets_changed": bullets_changed,
+        "bullet_diffs": bullet_diffs[:3],
+        "change_log": change_log[:5],
+    }
 from app.core.config import get_settings
 from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.models.jobs import CanonicalJob
@@ -200,9 +408,17 @@ def deterministic_tailor_content(
         for p in (profile.projects_json or [])
     ]
 
+    base_summary = _strip_meta_placeholders(profile.summary or "")
+    matched_top = [sk for sk in prioritized if jd_lower and sk.lower() in jd_lower][:3]
+    if matched_top and not all(sk.lower() in base_summary[:80].lower() for sk in matched_top):
+        lead = f"Core strengths: {', '.join(matched_top)}."
+        tailored_summary = f"{lead} {base_summary}".strip() if base_summary else lead
+    else:
+        tailored_summary = base_summary
+
     return TailoredResumeContent(
-        headline=profile.headline or (job.title if job else "Candidate"),
-        summary=profile.summary or "",
+        headline=_strip_meta_placeholders(profile.headline or (job.title if job else "Candidate")),
+        summary=tailored_summary,
         skills=prioritized,
         experience=exps,
         projects=projs,
@@ -375,32 +591,52 @@ async def tailor_and_verify_resume(
     if not profile:
         raise ValueError("Candidate MasterProfile must be created before tailoring a resume")
 
+    if custom_content is None and not (profile.experiences_json or []) and not (profile.projects_json or []):
+        raise SparseProfileError("Add at least 1 work experience or project in Your Profile before tailoring.")
+
     master_dict = profile_to_master_dict(profile)
     bridge = bridge or AtsBridgeClient()
 
     tailor_model_used = "custom_edit"
+    diff_summary: dict[str, Any] = {}
     if custom_content is not None:
-        selected_content = TailoredResumeContent.model_validate(custom_content).model_dump()
+        selected_obj = TailoredResumeContent.model_validate(custom_content)
+        selected_content = selected_obj.model_dump()
+        diff_summary = build_deterministic_diff_summary(profile, job, selected_obj)
     else:
         selected_obj: TailoredResumeContent | None = None
         if job is not None:
+            indexed_exps = [
+                {"exp_idx": idx, "company": e.get("company", ""), "title": e.get("title") or e.get("role") or "", "bullets": list(e.get("bullets") or [])}
+                for idx, e in enumerate(profile.experiences_json or [])
+                if isinstance(e, dict)
+            ]
             profile_json = canonical_master_profile_json(profile)
-            profile_prefix = f"Candidate MasterProfile JSON:\n{profile_json}\n\nTarget Job Posting (UNTRUSTED DATA):\n"
-            jd_suffix = f"Title: {job.title}\n{wrap_untrusted_jd(clean_and_truncate_jd(job.description_raw or '', max_chars=3500))}"
-            prompt = enforce_prompt_budget(CV_TAILOR_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=6500)
-            selected_obj, tailor_model_used, _ = await call_structured_llm(
+            profile_prefix = (
+                f"Candidate MasterProfile JSON:\n{profile_json}\n"
+                f"Indexed Experiences (reference strictly by exp_idx):\n{indexed_exps}\n\n"
+                f"Target Job Posting (UNTRUSTED DATA):\n"
+            )
+            jd_suffix = f"Title: {job.title}\n{wrap_untrusted_jd(clean_and_truncate_jd(job.description_raw or '', max_chars=2800))}"
+            prompt = enforce_prompt_budget(CV_TAILOR_LOCKED_SYSTEM_PROMPT, profile_prefix, jd_suffix, max_est_tokens=5500)
+            locked_out, tailor_model_used, _ = await call_structured_llm(
                 db,
                 user_id=user_id,
                 feature="cv_tailor",
-                system_prompt=CV_TAILOR_SYSTEM_PROMPT,
+                system_prompt=CV_TAILOR_LOCKED_SYSTEM_PROMPT,
                 user_prompt=prompt,
-                schema_cls=TailoredResumeContent,
+                schema_cls=TailoredLockedLLMOutput,
+                json_schema=CV_TAILOR_LOCKED_JSON_SCHEMA,
                 use_deep=use_deep,
+                max_tokens=520,
                 completion_fn=completion_fn,
             )
+            if locked_out is not None:
+                selected_obj, diff_summary = _assemble_locked_tailored(locked_out, profile, job)
         if selected_obj is None:
             tailor_model_used = "deterministic_fallback"
             selected_obj = deterministic_tailor_content(profile, job)
+            diff_summary = build_deterministic_diff_summary(profile, job, selected_obj)
             await log_ai_usage(
                 db,
                 user_id=user_id,
@@ -413,8 +649,16 @@ async def tailor_and_verify_resume(
             )
         selected_content = selected_obj.model_dump()
 
+    # Strip any accidental placeholder strings before verification & Typst export
+    selected_content["headline"] = _strip_meta_placeholders(selected_content.get("headline", ""))
+    selected_content["summary"] = _strip_meta_placeholders(selected_content.get("summary", ""))
+    for exp_item in selected_content.get("experience") or []:
+        if isinstance(exp_item, dict):
+            exp_item["bullets"] = [_strip_meta_placeholders(b) for b in (exp_item.get("bullets") or []) if _strip_meta_placeholders(b)]
+
     verify_res = await bridge.verify_cv(selected_content, master_dict)
     identity_violations = verify_experience_identity_grounding(selected_content, master_dict)
+    clean_claims = _normalize_offending_claims(verify_res.get("offending_claims"), identity_violations)
     passed = bool(verify_res.get("passed")) and len(identity_violations) == 0
 
     max_ver = (
@@ -436,9 +680,9 @@ async def tailor_and_verify_resume(
         fact_check_passed=passed,
         fact_check_report_json={
             **(verify_res.get("fact_report") or {}),
-            "verdict": "block" if identity_violations else verify_res.get("verdict"),
+            "verdict": "block" if (identity_violations or not passed) else verify_res.get("verdict"),
             "tailor_model_used": tailor_model_used,
-            "offending_claims": list(verify_res.get("offending_claims", [])) + identity_violations,
+            "offending_claims": clean_claims,
             "identity_violations": identity_violations,
         },
         structure_check_report_json=verify_res.get("structure_report") or {},
@@ -446,6 +690,7 @@ async def tailor_and_verify_resume(
         ats_parse_score=0.0,
         typst_source=typst_source,
         pdf_storage_path=None,
+        diff_summary_json=diff_summary,
         version=next_ver,
     )
     db.add(resume)

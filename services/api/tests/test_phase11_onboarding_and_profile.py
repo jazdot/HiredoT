@@ -182,7 +182,7 @@ async def test_candidate_onboarding_watchlist_jit_and_downstream_propagation(cli
     assert data["onboarding_completed"] is True
     assert data["readiness_score"] >= 33
     assert len(data["watchlist_company_ids"]) == 2
-    assert data["matched_jobs_count"] >= 2
+    assert data["matched_jobs_count"] == 1  # Phase 16 gate excludes Legacy PHP onsite
     assert data["fresh_jobs_count"] >= 2
 
     # Confirm embedding was written into PostgreSQL

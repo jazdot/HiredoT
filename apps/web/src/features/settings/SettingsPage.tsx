@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Download, KeyRound, LogOut, Mail, RotateCcw, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, Download, KeyRound, LogOut, Mail, RotateCcw, SlidersHorizontal, Upload } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { ProfileSetupPanel } from "./ProfileSetupPanel";
@@ -338,7 +338,7 @@ export function SettingsPage() {
 
           <Card className="p-5 space-y-3" data-testid="byok-settings-card">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-gold" />
+              <SlidersHorizontal className="w-4 h-4 text-gold" />
               <h2 className="text-sm font-bold text-inkPrimary">AI Preferences</h2>
             </div>
 

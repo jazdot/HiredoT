@@ -1,11 +1,21 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { AlertOctagon, CheckCircle2, Download, FileCode2, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  AlertOctagon,
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileCode2,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { api } from "../../api/client";
 import { PdfPreviewCanvas } from "../../components/PdfPreviewCanvas";
 import { JitSetupBanner } from "../../components/JitSetupBanner";
-import type { CandidateProfileDTO, ExperienceItemDTO, TailoredResumeDTO } from "../../api/types";
+import { cleanDisplayName } from "../../lib/format";
+import type { ExperienceItemDTO, TailoredResumeDTO } from "../../api/types";
 import {
   Button,
   Card,
@@ -21,14 +31,10 @@ export function StudioPage() {
   const [searchParams] = useSearchParams();
   const initialJobId = searchParams.get("job") || "";
 
-  const [tab, setTab] = useState<"tailor" | "profile" | "stories">(initialJobId ? "tailor" : "tailor");
+  const [tab, setTab] = useState<"tailor" | "profile" | "stories">("tailor");
+  const [resultTab, setResultTab] = useState<"changes" | "preview" | "pdf">("changes");
   const [selectedJobId, setSelectedJobId] = useState(initialJobId);
-  const [activeResume, setActiveResume] = useState<TailoredResumeDTO | null>(null);
-  const [customJsonMode, setCustomJsonMode] = useState(false);
-  const [customHeadline, setCustomHeadline] = useState("");
-  const [customSummary, setCustomSummary] = useState("");
-  const [customBulletOverride, setCustomBulletOverride] = useState("");
-  const [useDeepTailor, setUseDeepTailor] = useState(false);
+  const [lastCreated, setLastCreated] = useState<{ jobId: string; resume: TailoredResumeDTO } | null>(null);
   const [tailorProgress, setTailorProgress] = useState<{ stage: string; elapsedMs: number } | null>(null);
   const [showProfileJson, setShowProfileJson] = useState(false);
   const [rawProfileJson, setRawProfileJson] = useState("");
@@ -85,15 +91,41 @@ export function StudioPage() {
         ? profile.experiences_json
         : [{ company: "", location: "", title: "", dates: "", bullets: [""] }]
     );
-    setCustomHeadline(profile.headline || "");
-    setCustomSummary(profile.summary || "");
   }, [profile]);
 
+  // Reset result view tab when switching target job so zero stale resume bleeds across jobs
   useEffect(() => {
-    if (!activeResume && resumes.length > 0) {
-      setActiveResume(resumes.find((r) => r.fact_check_passed) || resumes[0]);
-    }
-  }, [resumes, activeResume]);
+    setResultTab("changes");
+  }, [selectedJobId]);
+
+  const matchingResumes = resumes.filter((r) =>
+    selectedJobId ? r.canonical_job_id === selectedJobId : !r.canonical_job_id
+  );
+  const activeResume: TailoredResumeDTO | null =
+    lastCreated && lastCreated.jobId === selectedJobId
+      ? lastCreated.resume
+      : matchingResumes.find((r) => r.fact_check_passed) || matchingResumes[0] || null;
+
+  const selectedJob = (jobsData?.items || []).find((j) => j.id === selectedJobId) || null;
+  const isSparseProfile =
+    (profile?.experiences_json?.length || 0) === 0 && (profile?.projects_json?.length || 0) === 0;
+
+  const cleanOffendingClaims = (
+    (activeResume?.fact_check_report_json?.offending_claims || []) as Array<{
+      kind?: string;
+      value?: unknown;
+    }>
+  )
+    .map((c) => {
+      const val =
+        typeof c?.value === "string"
+          ? c.value.trim()
+          : Array.isArray(c?.value)
+          ? c.value.filter(Boolean).join(", ").trim()
+          : "";
+      return { kind: (c?.kind || "unverified_claim").replace(/_/g, " "), value: val };
+    })
+    .filter((c) => c.value && c.value !== "[]" && c.value !== "{}");
 
   const saveProfileMut = useMutation({
     mutationFn: () =>
@@ -112,40 +144,18 @@ export function StudioPage() {
 
   const tailorMut = useMutation({
     mutationFn: () => {
-      setTailorProgress({ stage: "Queued for local LLM slot...", elapsedMs: 0 });
-      if (customJsonMode && profile) {
-        const expList = (profile.experiences_json || []).map((e, idx) => ({
-          company: e.company,
-          location: e.location || "",
-          role: e.title,
-          dates: e.dates,
-          bullets:
-            idx === 0 && customBulletOverride.trim()
-              ? [customBulletOverride.trim(), ...(e.bullets || []).slice(1)]
-              : e.bullets || [],
-        }));
-        return api.tailorResume({
-          canonical_job_id: selectedJobId || null,
-          custom_content: {
-            headline: customHeadline || profile.headline,
-            summary: customSummary || profile.summary,
-            skills: (profile.skills_json || []).map((s) => (typeof s === "string" ? s : s.name)),
-            experience: expList,
-            projects: profile.projects_json || [],
-          },
-          use_deep: useDeepTailor,
-          onProgress: (stage, elapsedMs) => setTailorProgress({ stage, elapsedMs }),
-        });
-      }
+      const targetId = selectedJobId;
+      setTailorProgress({ stage: "Tailoring resume for this role…", elapsedMs: 0 });
       return api.tailorResume({
-        canonical_job_id: selectedJobId || null,
-        use_deep: useDeepTailor,
+        canonical_job_id: targetId || null,
+        use_deep: false,
         onProgress: (stage, elapsedMs) => setTailorProgress({ stage, elapsedMs }),
       });
     },
     onSuccess: (res) => {
       setTailorProgress(null);
-      setActiveResume(res);
+      setLastCreated({ jobId: selectedJobId, resume: res });
+      setResultTab("changes");
       qc.invalidateQueries({ queryKey: ["resumes"] });
       qc.invalidateQueries({ queryKey: ["ai-usage"] });
     },
@@ -184,6 +194,11 @@ export function StudioPage() {
 
   if (profLoading) return <SkeletonList count={4} />;
   if (profErr) return <ErrorState message={(profError as Error).message} onRetry={() => refetchProf()} />;
+
+  const diff = activeResume?.diff_summary_json;
+  const changeLog = diff?.change_log || [];
+  const skillsPromoted = diff?.skills_promoted || [];
+  const bulletDiffs = diff?.bullet_diffs || [];
 
   return (
     <div className="space-y-4">
@@ -238,6 +253,7 @@ export function StudioPage() {
               </button>
             </div>
           </div>
+
           {showProfileJson && (
             <div className="space-y-2 p-3 rounded-xl bg-canvas border border-borderSubtle">
               <textarea
@@ -271,6 +287,7 @@ export function StudioPage() {
               </Button>
             </div>
           )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-inkSecondary mb-1">Headline</label>
@@ -338,7 +355,7 @@ export function StudioPage() {
                     value={exp.company}
                     onChange={(e) => {
                       const next = [...experiences];
-                      next[idx] = { ...exp, company: e.target.value };
+                      next[idx] = { ...next[idx], company: e.target.value };
                       setExperiences(next);
                     }}
                     placeholder="Company"
@@ -348,7 +365,7 @@ export function StudioPage() {
                     value={exp.title}
                     onChange={(e) => {
                       const next = [...experiences];
-                      next[idx] = { ...exp, title: e.target.value };
+                      next[idx] = { ...next[idx], title: e.target.value };
                       setExperiences(next);
                     }}
                     placeholder="Title"
@@ -358,20 +375,20 @@ export function StudioPage() {
                     value={exp.dates}
                     onChange={(e) => {
                       const next = [...experiences];
-                      next[idx] = { ...exp, dates: e.target.value };
+                      next[idx] = { ...next[idx], dates: e.target.value };
                       setExperiences(next);
                     }}
-                    placeholder="2022 - Present"
-                    className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded font-mono"
+                    placeholder="Dates (2022 - Present)"
+                    className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
                   />
                   <input
                     value={exp.location || ""}
                     onChange={(e) => {
                       const next = [...experiences];
-                      next[idx] = { ...exp, location: e.target.value };
+                      next[idx] = { ...next[idx], location: e.target.value };
                       setExperiences(next);
                     }}
-                    placeholder="Remote"
+                    placeholder="Location"
                     className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
                   />
                 </div>
@@ -380,10 +397,7 @@ export function StudioPage() {
                   value={(exp.bullets || []).join("\n")}
                   onChange={(e) => {
                     const next = [...experiences];
-                    next[idx] = {
-                      ...exp,
-                      bullets: e.target.value.split("\n"),
-                    };
+                    next[idx] = { ...next[idx], bullets: e.target.value.split("\n") };
                     setExperiences(next);
                   }}
                   placeholder="One verified bullet per line..."
@@ -406,44 +420,67 @@ export function StudioPage() {
 
       {tab === "tailor" && (
         <div className="space-y-4">
+          {isSparseProfile && (
+            <Card
+              data-testid="sparse-profile-guard"
+              className="p-4 border-statusWarn/40 bg-statusWarn/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-statusWarn shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-inkPrimary">
+                    Add at least 1 work experience or project before tailoring
+                  </p>
+                  <p className="text-xs text-inkSecondary">
+                    HiredoT never invents employers or job titles. Add your verified history once in Your Profile.
+                  </p>
+                </div>
+              </div>
+              <Button size="sm" pill onClick={() => setTab("profile")} className="shrink-0">
+                Add Experience
+              </Button>
+            </Card>
+          )}
+
           <Card className="p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <select
                 value={selectedJobId}
                 onChange={(e) => setSelectedJobId(e.target.value)}
                 aria-label="Select target job"
-                className="flex-1 px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
+                className="flex-1 min-w-0 px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
               >
                 <option value="">General Master Resume (No target JD)</option>
                 {(jobsData?.items || []).map((j) => (
                   <option key={j.id} value={j.id}>
-                    {j.title} — {j.company.name}
+                    {cleanDisplayName(j.title)} — {cleanDisplayName(j.company.name)}
                   </option>
                 ))}
               </select>
 
-              <label className="flex items-center gap-2 text-xs text-inkSecondary cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={useDeepTailor}
-                  onChange={(e) => setUseDeepTailor(e.target.checked)}
-                />
-                Deep review · slower
-              </label>
-
-
-
-              <Button onClick={() => tailorMut.mutate()} disabled={tailorMut.isPending}>
+              <Button
+                pill
+                data-testid="tailor-resume-btn"
+                onClick={() => tailorMut.mutate()}
+                disabled={tailorMut.isPending || isSparseProfile}
+                className="shrink-0"
+              >
                 <FileCode2 className="w-4 h-4" />
                 {tailorMut.isPending
                   ? tailorProgress
-                    ? `${Math.round(tailorProgress.elapsedMs / 1000)}s · Tailoring...`
-                    : "Verifying & Compiling..."
-                  : "Tailor Resume & Export PDF"}
+                    ? `${Math.round(tailorProgress.elapsedMs / 1000)}s · Tailoring…`
+                    : "Verifying…"
+                  : "Tailor Resume"}
               </Button>
             </div>
 
-
+            {selectedJob && (
+              <div className="text-xs text-inkSecondary break-words pt-1 border-t border-borderSubtle" data-testid="studio-selected-job">
+                Target role: <strong className="text-inkPrimary">{cleanDisplayName(selectedJob.title)}</strong> at{" "}
+                <strong className="text-inkPrimary">{cleanDisplayName(selectedJob.company.name)}</strong>
+                {selectedJob.location_raw ? ` · ${selectedJob.location_raw}` : ""}
+              </div>
+            )}
 
             {tailorMut.isError && (
               <p className="text-xs text-statusDanger">{(tailorMut.error as Error).message}</p>
@@ -452,13 +489,22 @@ export function StudioPage() {
 
           {!activeResume ? (
             <EmptyState
-              title="No tailored resume yet"
-              description="Fill Your Profile and click Tailor Resume & Export PDF above."
+              title={
+                selectedJob
+                  ? `Ready to tailor your resume for ${cleanDisplayName(selectedJob.title)} at ${cleanDisplayName(selectedJob.company.name)}`
+                  : "Ready to tailor your general master resume"
+              }
+              description={
+                isSparseProfile
+                  ? "Add your first work experience or project in Your Profile first."
+                  : "Click Tailor Resume above to align your verified skills and bullets to this role."
+              }
             />
           ) : (
             <div className="space-y-4">
               {/* Gate Verdict Banner */}
               <Card
+                data-testid="studio-verdict-banner"
                 className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   activeResume.fact_check_passed
                     ? "border-statusLive/40 bg-statusLive/5"
@@ -474,107 +520,166 @@ export function StudioPage() {
                   <div>
                     <p className="text-sm font-bold text-inkPrimary">
                       {activeResume.fact_check_passed
-                        ? "Accuracy Check Passed · PDF Ready"
+                        ? `Verified & Ready · ${Math.round(activeResume.ats_parse_score)}% ATS Readable`
                         : "Needs Review — Unverified Claims Blocked"}
                     </p>
                     <p className="text-xs text-inkSecondary font-mono tabular-nums">
-                      Version v{activeResume.version} · ATS Readability:{" "}
-                      {activeResume.fact_check_passed ? `${activeResume.ats_parse_score}%` : "Blocked"}
-                      {" · "}Model:{" "}
-                      {String(
-                        (activeResume.fact_check_report_json as Record<string, unknown>)?.tailor_model_used ||
-                          "hiredot-fast"
-                      )}
+                      Version v{activeResume.version}
+                      {activeResume.fact_check_passed ? ` · Ready to download` : " · Fix flagged items before PDF export"}
                     </p>
                   </div>
                 </div>
 
                 {activeResume.fact_check_passed && (
-                  <a
-                    href={`/api/v1/resumes/${activeResume.id}/pdf`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-[#18181B] text-[#F4F1EA] dark:bg-[#F4F1EA] dark:text-[#18181B]"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Download ATS PDF
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button size="sm" variant="secondary" pill onClick={() => setResultTab("pdf")}>
+                      Preview PDF
+                    </Button>
+                    <a
+                      href={`/api/v1/resumes/${activeResume.id}/pdf`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 px-5 h-12 text-sm font-medium rounded-full bg-[#18181B] text-[#F4F1EA] dark:bg-[#F4F1EA] dark:text-[#18181B] hover:opacity-90"
+                    >
+                      <Download className="w-4 h-4" /> Download PDF
+                    </a>
+                  </div>
                 )}
               </Card>
 
-              {/* Live Typst PDF Preview */}
-              {activeResume.fact_check_passed && (
-                <Card className="p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-inkPrimary">
-                      PDF Preview
-                    </h3>
-                    <span className="text-[11px] font-mono tabular-nums text-statusLive">
-                      pypdf parse: {activeResume.ats_parse_score}%
-                    </span>
+              {/* Card 1: What Changed For This Role */}
+              <Card className="p-4 space-y-3" data-testid="studio-what-changed">
+                <h3 className="text-sm font-bold text-inkPrimary">What Changed For This Role</h3>
+                {skillsPromoted.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-inkSecondary mr-1">Skills Promoted:</span>
+                    {skillsPromoted.map((sk) => (
+                      <span
+                        key={sk}
+                        className="px-2.5 py-0.5 rounded-full bg-goldSoft border border-gold/40 text-[11px] font-medium text-[#7A5714] dark:text-gold"
+                      >
+                        {sk}
+                      </span>
+                    ))}
                   </div>
-                  <PdfPreviewCanvas pdfUrl={`/api/v1/resumes/${activeResume.id}/pdf`} />
+                )}
+                <ul className="list-disc pl-4 space-y-1 text-xs text-inkSecondary">
+                  {(changeLog.length > 0
+                    ? changeLog
+                    : ["Aligned your verified profile directly to this posting with zero invented claims."]
+                  ).map((line, i) => (
+                    <li key={i} className="break-words">{line}</li>
+                  ))}
+                </ul>
+              </Card>
+
+              {cleanOffendingClaims.length > 0 && (
+                <Card className="p-4 border-statusDanger/40 bg-statusDanger/10 space-y-1.5">
+                  <p className="text-xs font-semibold text-statusDanger">
+                    Flagged items to review before PDF export:
+                  </p>
+                  {cleanOffendingClaims.map((c, idx) => (
+                    <p key={idx} className="text-xs font-mono text-statusDanger break-words">
+                      • [{c.kind}] {c.value}
+                    </p>
+                  ))}
                 </Card>
               )}
 
-              {/* Split-Pane Red/Green Diff Viewer */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <Card className="p-4 space-y-2 border-statusLive/30">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-statusLive">
-                    Verified Ground Truth
-                  </h3>
-                  <div className="space-y-2 text-xs text-inkSecondary">
-                    <p className="font-semibold text-inkPrimary">{profile?.headline}</p>
-                    {(profile?.experiences_json || []).map((e, i) => (
-                      <div key={i} className="p-2 rounded bg-statusLive/5 border border-statusLive/20">
-                        <p className="font-semibold text-inkPrimary">
-                          {e.title} · {e.company}
-                        </p>
-                        <ul className="list-disc pl-4 mt-1 space-y-0.5">
-                          {(e.bullets || []).map((b, bi) => (
-                            <li key={bi}>{b}</li>
-                          ))}
-                        </ul>
+              {/* Result Sub-tabs: Changes | Full Preview | PDF */}
+              <PillTrack
+                size="sm"
+                value={resultTab}
+                onChange={setResultTab}
+                items={[
+                  { id: "changes", label: "Changes" },
+                  { id: "preview", label: "Full Preview" },
+                  { id: "pdf", label: "PDF" },
+                ]}
+              />
+
+              {resultTab === "changes" && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4" data-testid="studio-changes-view">
+                  <Card className="p-4 space-y-2 border-borderSubtle">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-inkSecondary">Before (Master Profile)</h4>
+                    <p className="text-xs text-inkSecondary whitespace-pre-wrap break-words">
+                      {diff?.summary_before || profile?.summary || "No summary provided yet."}
+                    </p>
+                    {bulletDiffs.map((bd, i) => (
+                      <div key={i} className="p-2.5 rounded-xl bg-canvas border border-borderSubtle text-xs space-y-1">
+                        <p className="font-semibold text-inkPrimary">{bd.role} · {bd.company}</p>
+                        <p className="text-inkSecondary break-words">{bd.before}</p>
                       </div>
                     ))}
-                  </div>
-                </Card>
+                  </Card>
 
-                <Card className="p-4 space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-inkPrimary">
-                    Tailored Output &amp; Accuracy Check
-                  </h3>
-                  {(activeResume.fact_check_report_json?.offending_claims || []).length > 0 && (
-                    <div className="p-2.5 rounded bg-statusDanger/10 border border-statusDanger/40 space-y-1">
-                      <p className="text-xs font-semibold text-statusDanger">
-                        Offending / Unverified Spans (Highlighted Red):
-                      </p>
-                      {(activeResume.fact_check_report_json.offending_claims || []).map((c, idx) => (
-                        <div key={idx} className="text-xs font-mono text-statusDanger">
-                          • [{c.kind}] {c.value}
-                        </div>
+                  <Card className="p-4 space-y-2 border-statusLive/35 bg-statusLive/[0.03]">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-statusLive">After (Tailored for Role)</h4>
+                    <p className="text-xs text-inkPrimary whitespace-pre-wrap break-words">
+                      {diff?.summary_after || activeResume.selected_content_json.summary || "No summary generated."}
+                    </p>
+                    {bulletDiffs.map((bd, i) => (
+                      <div key={i} className="p-2.5 rounded-xl bg-surface border border-statusLive/30 text-xs space-y-1">
+                        <p className="font-semibold text-inkPrimary">{bd.role} · {bd.company}</p>
+                        <p className="text-inkPrimary break-words">{bd.after}</p>
+                      </div>
+                    ))}
+                  </Card>
+                </div>
+              )}
+
+              {resultTab === "preview" && (
+                <Card className="p-5 space-y-3 text-xs" data-testid="studio-full-preview">
+                  <div>
+                    <h4 className="text-base font-bold text-inkPrimary">{activeResume.selected_content_json.headline}</h4>
+                    <p className="text-inkSecondary mt-1 whitespace-pre-wrap break-words">
+                      {activeResume.selected_content_json.summary}
+                    </p>
+                  </div>
+                  {(activeResume.selected_content_json.skills || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-2 border-t border-borderSubtle">
+                      {activeResume.selected_content_json.skills.map((sk) => (
+                        <span key={sk} className="px-2 py-0.5 rounded-full bg-subtle font-mono text-[11px]">
+                          {sk}
+                        </span>
                       ))}
                     </div>
                   )}
-
-                  <div className="space-y-2 text-xs">
-                    <p className="font-semibold text-inkPrimary">
-                      {activeResume.selected_content_json.headline}
-                    </p>
+                  <div className="space-y-2.5 pt-2 border-t border-borderSubtle">
                     {(activeResume.selected_content_json.experience || []).map((e, i) => (
-                      <div key={i} className="p-2 rounded bg-canvas border border-borderSubtle">
+                      <div key={i} className="p-3 rounded-xl bg-canvas border border-borderSubtle space-y-1">
                         <p className="font-semibold text-inkPrimary">
                           {e.role} · {e.company} ({e.dates})
                         </p>
-                        <ul className="list-disc pl-4 mt-1 space-y-0.5 text-inkSecondary">
+                        <ul className="list-disc pl-4 space-y-0.5 text-inkSecondary">
                           {e.bullets.map((b, bi) => (
-                            <li key={bi}>{b}</li>
+                            <li key={bi} className="break-words">{b}</li>
                           ))}
                         </ul>
                       </div>
                     ))}
                   </div>
                 </Card>
-              </div>
+              )}
+
+              {resultTab === "pdf" && (
+                activeResume.fact_check_passed ? (
+                  <Card className="p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-inkPrimary">PDF Preview</h4>
+                      <span className="text-[11px] font-mono tabular-nums text-statusLive">
+                        ATS readability: {Math.round(activeResume.ats_parse_score)}%
+                      </span>
+                    </div>
+                    <PdfPreviewCanvas pdfUrl={`/api/v1/resumes/${activeResume.id}/pdf`} />
+                  </Card>
+                ) : (
+                  <EmptyState
+                    title="PDF locked until flagged claims are resolved"
+                    description="Review the flagged items above or update Your Profile."
+                  />
+                )
+              )}
             </div>
           )}
         </div>
@@ -633,60 +738,51 @@ export function StudioPage() {
                 rows={2}
                 value={storyResult}
                 onChange={(e) => setStoryResult(e.target.value)}
-                placeholder="Result (use verified metrics from your experience)"
+                placeholder="Result"
                 className="w-full p-2 text-xs bg-canvas border border-borderStrong rounded"
               />
-              <Button type="submit" size="sm" disabled={createStoryMut.isPending} className="w-full">
-                Save Story
+              <Button type="submit" size="sm" className="w-full" disabled={createStoryMut.isPending}>
+                Save Interview Story
               </Button>
             </form>
           </Card>
 
           <div className="lg:col-span-2 space-y-3">
             {stories.length === 0 ? (
-              <EmptyState
-                title="No interview stories yet"
-                description="Add behavioral stories grounded in your real experience for interview prep."
-              />
+              <EmptyState title="No interview stories yet" description="Add real achievements and verify them against your profile." />
             ) : (
               stories.map((st) => (
                 <Card key={st.id} className="p-4 space-y-2 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold text-inkPrimary">{st.title}</h3>
+                      <h3 className="text-sm font-bold text-inkPrimary">{st.title}</h3>
                       <span
-                        className={`inline-block mt-1 px-2 py-0.5 rounded font-mono text-[11px] ${
-                          st.provenance === "profile_verified" || st.provenance === "user_stated"
-                            ? "bg-statusLive/10 text-statusLive"
-                            : "bg-statusWarn/10 text-statusWarn"
+                        className={`inline-block mt-1 px-2 py-0.5 rounded font-mono text-[10px] uppercase ${
+                          st.provenance === "profile_verified"
+                            ? "bg-statusLive/15 text-statusLive"
+                            : "bg-statusWarn/15 text-statusWarn"
                         }`}
                       >
-                        {st.provenance === "profile_verified" || st.provenance === "user_stated" ? "Verified" : "Draft"}
+                        {st.provenance}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => verifyStoryMut.mutate(st.id)}
-                      >
+                      <Button size="sm" variant="secondary" onClick={() => verifyStoryMut.mutate(st.id)}>
                         <ShieldCheck className="w-3.5 h-3.5" /> Verify
                       </Button>
                       <button
                         type="button"
                         onClick={() => deleteStoryMut.mutate(st.id)}
                         className="p-1.5 text-inkSecondary hover:text-statusDanger"
+                        aria-label="Delete story"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
-                  <p className="text-inkSecondary">
-                    <strong>S:</strong> {st.situation} · <strong>T:</strong> {st.task}
-                  </p>
-                  <p className="text-inkSecondary">
-                    <strong>A:</strong> {st.action} · <strong>R:</strong> {st.result}
-                  </p>
+                  <p className="text-inkSecondary"><strong>S:</strong> {st.situation} · <strong>T:</strong> {st.task}</p>
+                  <p className="text-inkSecondary"><strong>A:</strong> {st.action}</p>
+                  <p className="text-inkPrimary"><strong>R:</strong> {st.result}</p>
                 </Card>
               ))
             )}

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calendar, CheckSquare, Sparkles, Star, Users, X } from "lucide-react";
+import { Calendar, CheckSquare, Mail, Search, Star, Users, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { CompanySummaryDTO } from "../../api/types";
 import {
@@ -17,7 +17,7 @@ export function CrmPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"companies" | "contacts" | "interviews" | "tasks">("companies");
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
-  const [useDeepGambit, setUseDeepGambit] = useState(false);
+  const [companyQuery, setCompanyQuery] = useState("");
   const [gambitDraft, setGambitDraft] = useState<{ subject: string; body: string; model_used?: string } | null>(null);
 
   // Quick form states
@@ -31,8 +31,8 @@ export function CrmPage() {
   const [ivDate, setIvDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 16));
 
   const { data: companies = [], isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["crm-companies"],
-    queryFn: () => api.listCompanies(),
+    queryKey: ["crm-companies", companyQuery.trim()],
+    queryFn: () => api.listCompanies(companyQuery.trim() || undefined),
   });
   const { data: dossier } = useQuery({
     queryKey: ["company-dossier", selectedCompanyId],
@@ -57,7 +57,7 @@ export function CrmPage() {
       api.gambitPitch({
         company_id: comp.id,
         signals_text: `Company ${comp.name} (${comp.domain || "tech"}) using ${comp.ats_provider || "direct"} hiring.`,
-        use_deep: useDeepGambit,
+        use_deep: false,
       }),
     onSuccess: (res) => setGambitDraft({ subject: res.subject, body: res.body, model_used: res.model_used }),
   });
@@ -102,16 +102,6 @@ export function CrmPage() {
         <h1 className="text-xl font-bold text-inkPrimary">Network</h1>
 
         <div className="flex flex-wrap items-center gap-3 self-start">
-          {tab === "companies" && (
-            <label className="flex items-center gap-1.5 text-xs text-inkSecondary cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={useDeepGambit}
-                onChange={(e) => setUseDeepGambit(e.target.checked)}
-              />
-              Use Deep 32B Model
-            </label>
-          )}
           <PillTrack
             size="sm"
             value={tab}
@@ -127,55 +117,67 @@ export function CrmPage() {
       </div>
 
       {tab === "companies" && (
-        isLoading ? <SkeletonList count={4} /> :
-        isError ? <ErrorState message={(error as Error).message} onRetry={() => refetch()} /> :
-        companies.length === 0 ? (
-          <EmptyState title="No companies indexed yet" description="Capture or seed jobs to populate company dossiers." />
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {companies.map((c) => (
-              <Card key={c.id} className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-bold text-inkPrimary">{c.name}</h2>
-                    <p className="text-xs text-inkSecondary font-mono">{c.domain || c.slug}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => watchMut.mutate(c.id)}
-                    aria-label={`Watchlist ${c.name}`}
-                    className={`p-1.5 rounded border ${
-                      c.watchlisted ? "border-gold/50 bg-goldSoft text-gold" : "border-borderSubtle text-inkSecondary"
-                    }`}
-                  >
-                    <Star className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {c.on_time_sla_badge && <TrustPill label="Verified On-Time" />}
-                  {c.ats_provider && <TrustPill label={`ATS: ${c.ats_provider}`} />}
-                  <TrustPill
-                    label={
-                      c.median_response_hours !== null
-                        ? `Replies in ~${Math.max(1, Math.round(c.median_response_hours / 24))}d (n=${c.response_sample_count})`
-                        : `Samples: ${c.response_sample_count}/5 (k-anon)`
-                    }
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 pt-1">
-                  <Button size="sm" variant="secondary" onClick={() => setSelectedCompanyId(c.id)}>
-                    Open Dossier
-                  </Button>
-                  <Button size="sm" variant="gold" onClick={() => gambitMut.mutate(c)} disabled={gambitMut.isPending}>
-                    <Sparkles className="w-3.5 h-3.5" /> {gambitMut.isPending ? "Drafting..." : "Cold Outreach"}
-                  </Button>
-                </div>
-              </Card>
-            ))}
+        <div className="space-y-3">
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 text-inkMuted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={companyQuery}
+              onChange={(e) => setCompanyQuery(e.target.value)}
+              placeholder="Search companies…"
+              aria-label="Search companies"
+              className="w-full h-11 pl-9 pr-3 text-sm rounded-full bg-surface border border-borderSubtle text-inkPrimary focus:outline-none focus:border-gold"
+            />
           </div>
-        )
+          {isLoading ? <SkeletonList count={4} /> :
+          isError ? <ErrorState message={(error as Error).message} onRetry={() => refetch()} /> :
+          companies.length === 0 ? (
+            <EmptyState
+              title="No matching companies"
+              description={companyQuery.trim() ? "Try a different company name." : "Watchlist or apply to roles to populate your relevant companies."}
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {companies.map((c) => (
+                <Card key={c.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-bold text-inkPrimary break-words">{c.name}</h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => watchMut.mutate(c.id)}
+                      aria-label={`Watchlist ${c.name}`}
+                      className={`p-1.5 rounded border shrink-0 ${
+                        c.watchlisted ? "border-gold/50 bg-goldSoft text-gold" : "border-borderSubtle text-inkSecondary"
+                      }`}
+                    >
+                      <Star className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {(c.on_time_sla_badge || (c.median_response_hours !== null && c.response_sample_count >= 5)) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {c.on_time_sla_badge && <TrustPill label="Verified On-Time" />}
+                      {c.median_response_hours !== null && c.response_sample_count >= 5 && (
+                        <TrustPill label={`Replies in ~${Math.max(1, Math.round(c.median_response_hours / 24))}d`} />
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button size="sm" variant="secondary" pill onClick={() => setSelectedCompanyId(c.id)}>
+                      View Company
+                    </Button>
+                    <Button size="sm" variant="gold" pill onClick={() => gambitMut.mutate(c)} disabled={gambitMut.isPending}>
+                      <Mail className="w-3.5 h-3.5" /> {gambitMut.isPending ? "Drafting..." : "Cold Outreach"}
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {tab === "contacts" && (

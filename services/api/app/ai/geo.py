@@ -1,0 +1,178 @@
+"""Phase 16 Normalized Geography Alias Engine & Staffing-Agency Detector."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+
+# Map (country, region_code) -> canonical cities and all aliases/state abbreviations
+_CITY_ALIASES: list[tuple[str, str, str, tuple[str, ...]]] = [
+    ("india", "ka", "bengaluru", ("bengaluru", "bangalore", "india-bengaluru", "blr", "ka, india", "karnataka", "electronic city", "whitefield", "mysuru", "mysore")),
+    ("india", "ts", "hyderabad", ("hyderabad", "telangana", "ts, india", "secunderabad", "hyd")),
+    ("india", "mh", "pune", ("pune", "hinjewadi", "pimpri")),
+    ("india", "mh", "mumbai", ("mumbai", "navi mumbai", "thane", "maharashtra", "mh, india", "bombay")),
+    ("india", "tn", "chennai", ("chennai", "tamil nadu", "tn, india", "coimbatore", "madras")),
+    ("india", "ncr", "delhi_ncr", ("delhi", "new delhi", "noida", "gurgaon", "gurugram", "faridabad", "ghaziabad", "ncr", "dl, india", "hr, india", "up, india", "haryana")),
+    ("india", "kl", "kochi", ("kochi", "cochin", "trivandrum", "thiruvananthapuram", "kerala", "kl, india")),
+    ("india", "gj", "ahmedabad", ("ahmedabad", "gujarat", "gandhinagar", "gj, india")),
+    ("india", "wb", "kolkata", ("kolkata", "west bengal", "wb, india")),
+    ("uae", "du", "dubai", ("dubai", "uae-dubai")),
+    ("uae", "ad", "abu_dhabi", ("abu dhabi", "sharjah", "uae", "united arab emirates")),
+    ("saudi", "ry", "riyadh", ("riyadh", "jeddah", "saudi arabia", "saudi", "ksa")),
+    ("qatar", "dh", "doha", ("doha", "qatar")),
+    ("uk", "ldn", "london", ("london", "manchester", "edinburgh", "cambridge", "bristol", "oxford", "united kingdom", "great britain")),
+    ("germany", "de", "munich", ("munich", "muenchen", "münchen", "stuttgart", "berlin", "hamburg", "frankfurt", "karlsruhe", "wolfsburg", "ingolstadt", "germany")),
+    ("sweden", "se", "gothenburg", ("gothenburg", "stockholm", "sweden")),
+    ("netherlands", "nl", "amsterdam", ("amsterdam", "eindhoven", "netherlands")),
+    ("france", "fr", "paris", ("paris", "lyon", "toulouse", "france")),
+    ("ireland", "ie", "dublin", ("dublin", "ireland")),
+    ("switzerland", "ch", "zurich", ("zurich", "geneva", "switzerland")),
+    ("singapore", "sg", "singapore", ("singapore",)),
+    ("canada", "ca", "toronto", ("toronto", "vancouver", "montreal", "waterloo", "ottawa", "canada")),
+    ("usa", "ca", "sf_bay", ("san francisco", "sf", "bay area", "palo alto", "mountain view", "sunnyvale", "san jose", "santa clara", "cupertino", "menlo park", "california")),
+    ("usa", "ny", "nyc", ("new york", "nyc", "manhattan", "brooklyn")),
+    ("usa", "wa", "seattle", ("seattle", "bellevue", "redmond", "washington")),
+    ("usa", "tx", "austin", ("austin", "dallas", "houston", "texas")),
+    ("usa", "ma", "boston", ("boston", "cambridge, ma", "massachusetts")),
+    ("usa", "mi", "detroit", ("detroit", "dearborn", "ann arbor", "michigan")),
+    ("usa", "nj", "new_jersey", ("new jersey", "newark", "jersey city")),
+    ("usa", "il", "chicago", ("chicago", "illinois")),
+]
+
+_COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
+    "india": ("india", "in"),
+    "uae": ("uae", "united arab emirates", "ae"),
+    "saudi": ("saudi arabia", "saudi", "ksa", "sa"),
+    "qatar": ("qatar", "qa"),
+    "uk": ("uk", "united kingdom", "gb", "britain", "england"),
+    "germany": ("germany", "de", "deutschland"),
+    "sweden": ("sweden", "se"),
+    "netherlands": ("netherlands", "nl"),
+    "france": ("france", "fr"),
+    "ireland": ("ireland", "ie"),
+    "switzerland": ("switzerland", "ch"),
+    "singapore": ("singapore", "sg"),
+    "canada": ("canada", "ca"),
+    "usa": ("usa", "united states", "us", "united states of america"),
+}
+
+_STATE_CODE_RE = [
+    (re.compile(r"\bka\s*,?\s*india\b|\bindia\s*[-,]\s*ka\b|\bka\s*[-,]\s*in\b", re.I), ("india", "ka", "bengaluru")),
+    (re.compile(r"\bts\s*,?\s*india\b|\btg\s*,?\s*india\b", re.I), ("india", "ts", "hyderabad")),
+    (re.compile(r"\bmh\s*,?\s*india\b", re.I), ("india", "mh", "pune")),
+    (re.compile(r"\btn\s*,?\s*india\b", re.I), ("india", "tn", "chennai")),
+    (re.compile(r"\bdl\s*,?\s*india\b|\bhr\s*,?\s*india\b|\bup\s*,?\s*india\b", re.I), ("india", "ncr", "delhi_ncr")),
+    (re.compile(r"\bkl\s*,?\s*india\b", re.I), ("india", "kl", "kochi")),
+    (re.compile(r"\b,\s*(?:ca|ny|tx|wa|ma|mi|nj|il|fl|ga|nc|co|va|oh|pa)\b"), ("usa", "", "")),
+]
+
+_STAFFING_PATTERNS = re.compile(
+    r"\b("
+    r"2coms|ampcus|randstad|adecco|manpower|kelly services|robert half|teksystems|"
+    r"insight global|collabera|hcltech staffing|quess|teamlease|allegis|experis|"
+    r"talent acquisition agency|staffing agency|recruiting agency|placement agency|"
+    r"manpower consultancy|hr consultancy|recruitment firm|executive search|"
+    r"aliqan|hyr[e3]zy|a2a trading|talent500|jobot|cybercoders|revature"
+    r")\b",
+    re.I,
+)
+
+
+@dataclass
+class GeoTokens:
+    countries: set[str]
+    regions: set[tuple[str, str]]  # (country, region)
+    cities: set[str]
+    is_remote: bool
+
+
+def _match_word(term: str, text_lower: str) -> bool:
+    if len(term) <= 3 or term.isalpha() and len(term) <= 4:
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_lower))
+    return term in text_lower
+
+
+def parse_location_tokens(raw_text: str) -> GeoTokens:
+    tl = (raw_text or "").strip().lower()
+    countries: set[str] = set()
+    regions: set[tuple[str, str]] = set()
+    cities: set[str] = set()
+    is_remote = bool(re.search(r"\b(remote|work from home|wfh|anywhere)\b", tl))
+
+    for pat, (ctry, reg, city) in _STATE_CODE_RE:
+        if pat.search(raw_text or ""):
+            countries.add(ctry)
+            if reg:
+                regions.add((ctry, reg))
+            if city:
+                cities.add(city)
+
+    for ctry, reg, city, aliases in _CITY_ALIASES:
+        for al in aliases:
+            if _match_word(al, tl):
+                countries.add(ctry)
+                regions.add((ctry, reg))
+                cities.add(city)
+                break
+
+    for ctry, aliases in _COUNTRY_ALIASES.items():
+        for al in aliases:
+            if len(al) <= 2:
+                # Only match 2-letter ISO codes as standalone uppercase token or suffix (", IN")
+                if re.search(rf"(?:^|[,\s\-/]){re.escape(al.upper())}(?:$|[,\s\-/])", raw_text or ""):
+                    countries.add(ctry)
+                    break
+            elif _match_word(al, tl):
+                countries.add(ctry)
+                break
+
+    # "KA" alone paired with "India"
+    if "india" in countries and re.search(r"\bka\b", tl):
+        regions.add(("india", "ka"))
+        cities.add("bengaluru")
+
+    return GeoTokens(countries=countries, regions=regions, cities=cities, is_remote=is_remote)
+
+
+def locations_compatible(
+    user_locations: list[str] | None,
+    job_location_raw: str | None,
+    job_location_country: str | None,
+    job_work_mode: str | None,
+    *,
+    wants_remote: bool = True,
+) -> tuple[str, float, str]:
+    """Return (status, score [-0.45..1.0], human_label).
+
+    status in {"exact_city", "same_region", "same_country", "remote", "mismatch", "unknown"}.
+    """
+    user_blob = ", ".join(str(x).strip() for x in (user_locations or []) if str(x).strip())
+    job_blob = ", ".join(x for x in [job_location_raw or "", job_location_country or ""] if x.strip())
+    u = parse_location_tokens(user_blob)
+    j = parse_location_tokens(job_blob)
+    job_is_remote = (job_work_mode or "").lower() == "remote" or j.is_remote
+
+    if not user_blob:
+        return ("remote", 0.70, "Remote") if job_is_remote else ("unknown", 0.40, job_location_raw or "Flexible")
+
+    # Region/city exact match (e.g. "Bengaluru" <-> "KA, India" / "India-Bengaluru" / "Bangalore")
+    if u.cities and (u.cities & j.cities):
+        return "exact_city", 1.0, "Location match"
+    if u.regions and (u.regions & j.regions):
+        return "same_region", 0.96, "Location match"
+    if u.countries and (u.countries & j.countries):
+        return "same_country", 0.80, "Same country"
+    if job_is_remote and (wants_remote or u.is_remote):
+        return "remote", 0.72, "Remote compatible"
+    if u.countries and j.countries and not (u.countries & j.countries):
+        return "mismatch", -0.45, f"Location mismatch: {job_location_raw or job_location_country}"
+    return "unknown", 0.25, job_location_raw or "Location unspecified"
+
+
+def is_staffing_agency(company_name: str | None, description: str = "") -> bool:
+    name = (company_name or "").strip()
+    if name and _STAFFING_PATTERNS.search(name):
+        return True
+    desc_head = (description or "")[:500]
+    if re.search(r"\b(on behalf of our client|our client is a leading|leading staffing firm|placement consultancy)\b", desc_head, re.I):
+        return True
+    return False

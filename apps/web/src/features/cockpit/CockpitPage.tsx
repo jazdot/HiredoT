@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Circle,
   FileCheck2,
-  Sparkles,
 } from "lucide-react";
 import { api } from "../../api/client";
 import type { CanonicalJobDTO } from "../../api/types";
@@ -165,7 +164,7 @@ export function CockpitPage() {
   const jobs = jobsData?.items || [];
   const heroJob = jobs[0] || null;
   const topThreeJobs = jobs.slice(0, 3);
-  const matchesCount = jobsData?.total ?? state?.live_jobs_count ?? 0;
+  const matchesCount = state?.matched_jobs_count ?? jobsData?.total ?? 0;
   const activeAppsCount = state?.active_applications_count ?? 0;
   const upcomingInterviews = state?.upcoming_interviews_count ?? 0;
   const readinessItems = state?.readiness_items || [];
@@ -197,8 +196,7 @@ export function CockpitPage() {
           <>
             <div className="flex flex-wrap items-center gap-2">
               {typeof heroJob.match_pct === "number" && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-goldSoft border border-gold/40 text-xs font-mono font-semibold tabular-nums text-[#7A5714] dark:text-gold">
-                  <Sparkles className="w-3.5 h-3.5" />
+                <span className="inline-flex items-center px-3 py-1 rounded-full bg-goldSoft border border-gold/40 text-xs font-mono font-semibold tabular-nums text-[#7A5714] dark:text-gold">
                   {Math.round(heroJob.match_pct)}% Match
                 </span>
               )}

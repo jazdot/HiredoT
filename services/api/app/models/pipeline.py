@@ -56,6 +56,7 @@ class TailoredResume(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     ats_parse_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     typst_source: Mapped[str] = mapped_column(Text, default="", nullable=False)
     pdf_storage_path: Mapped[str | None] = mapped_column(String(512))
+    diff_summary_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
 

@@ -169,6 +169,7 @@ class TailoredResumeOut(BaseModel):
     ats_parse_score: float
     typst_source: str
     pdf_storage_path: str | None
+    diff_summary_json: dict = Field(default_factory=dict)
     version: int
     created_at: datetime
 

@@ -37,6 +37,20 @@ import type {
   VerifyInviteResponseDTO,
 } from "./types";
 
+export interface StreamInstantSnapshot {
+  match_pct: number;
+  matched_skills: string[];
+  missing_skills: string[];
+  geo_status: string;
+  geo_label: string;
+  exp_status: string;
+  exp_label: string;
+  reject_reasons: string[];
+  company_name: string;
+  work_mode: string;
+  location_raw: string;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -234,6 +248,7 @@ export const api = {
     saved_only?: boolean;
     location?: string;
     min_match?: number;
+    include_all?: boolean;
     sort?: "best_match" | "newest";
     limit?: number;
     offset?: number;
@@ -448,11 +463,74 @@ export const api = {
       `/api/v1/applications/${id}/events`
     ),
 
+  // Streaming Evaluation SSE
+  streamEvaluation: async (
+    jobId: string,
+    handlers: {
+      signal?: AbortSignal;
+      onInstant?: (data: StreamInstantSnapshot) => void;
+      onProgress?: (stage: string, elapsedMs: number) => void;
+      onSection?: (section: string, data: Record<string, unknown>, elapsedMs: number) => void;
+      onComplete?: (payload: {
+        evaluation: JobEvaluationDTO;
+        canonical_match_pct: number;
+        elapsed_ms: number;
+        model_used: string;
+      }) => void;
+    }
+  ): Promise<void> => {
+    const resp = await fetch(`/api/v1/evaluations/${jobId}/stream`, {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "text/event-stream" },
+      signal: handlers.signal,
+    });
+    if (!resp.ok || !resp.body) {
+      throw new ApiError(resp.status, `Stream failed with HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let gotComplete = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const rawBlock of parts) {
+        let evName = "message";
+        let dataLine = "";
+        for (const line of rawBlock.split("\n")) {
+          if (line.startsWith("event:")) evName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        try {
+          const parsed = JSON.parse(dataLine);
+          if (evName === "instant") handlers.onInstant?.(parsed);
+          else if (evName === "progress") handlers.onProgress?.(parsed.stage || "", parsed.elapsed_ms || 0);
+          else if (evName === "section") handlers.onSection?.(parsed.section, parsed.data || {}, parsed.elapsed_ms || 0);
+          else if (evName === "complete") {
+            gotComplete = true;
+            handlers.onComplete?.(parsed);
+          }
+        } catch {
+          // ignore malformed chunk
+        }
+      }
+    }
+    if (!gotComplete) {
+      throw new ApiError(502, "Evaluation stream ended before completion");
+    }
+  },
+
   // CRM
-  listCompanies: (q?: string, watchlistedOnly?: boolean) => {
+  listCompanies: (q?: string, watchlistedOnly?: boolean, relevantOnly = true) => {
     const qs = new URLSearchParams();
     if (q) qs.set("q", q);
     if (watchlistedOnly) qs.set("watchlisted_only", "true");
+    if (!relevantOnly) qs.set("relevant_only", "false");
     return rawRequest<CompanySummaryDTO[]>(`/api/v1/crm/companies?${qs.toString()}`);
   },
   getCompanyDossier: (id: string) =>

@@ -156,8 +156,9 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await expect(page.getByText("Profile saved.")).toBeVisible();
 
     await page.getByRole("button", { name: "Tailor Resume" }).click();
-    await page.getByRole("button", { name: "Tailor Resume & Export PDF" }).click();
-    await expect(page.getByText(/Accuracy Check Passed/i)).toBeVisible({ timeout: 240000 });
+    await page.getByTestId("tailor-resume-btn").click();
+    await expect(page.getByText(/Verified & Ready/i)).toBeVisible({ timeout: 240000 });
+    await page.getByRole("button", { name: "PDF", exact: true }).click();
     await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30000 });
 
     // 6. Settings -> Job Preferences Persistence

@@ -11,6 +11,10 @@ from app.core.security import get_current_user, require_candidate_or_admin
 from app.models.auth import User
 from app.models.jobs import CanonicalJob, Company, CompanyWatchlist
 from app.models.pipeline import Application, Contact, Interview, Notification, Task
+from app.ai.geo import is_staffing_agency
+from app.ai.matching import _role_tokens, compute_canonical_match, extract_profile_skills
+from app.ingestion.role_taxonomy import detect_domain_bucket
+from app.models.profile import CandidateProfile
 from app.routers.jobs import K_ANONYMITY_MIN_SAMPLES, serialize_job
 from app.schemas.crm import (
     ContactCreateRequest,
@@ -57,6 +61,7 @@ def _public_company_summary(comp: Company) -> dict:
 async def list_companies(
     q: str | None = None,
     watchlisted_only: bool = False,
+    relevant_only: bool = True,
     user: User = Depends(require_candidate_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
@@ -67,20 +72,69 @@ async def list_companies(
             )
         ).scalars().all()
     )
+    applied_company_ids = set(
+        (
+            await db.execute(
+                select(Application.company_id).where(Application.user_id == user.id)
+            )
+        ).scalars().all()
+    )
+    contact_company_ids = set(
+        (
+            await db.execute(
+                select(Contact.company_id).where(Contact.user_id == user.id, Contact.company_id.is_not(None))
+            )
+        ).scalars().all()
+    )
+    connected_ids = watch_ids | applied_company_ids | contact_company_ids
+
     stmt = select(Company)
-    if q and q.strip():
+    has_q = bool(q and q.strip())
+    if has_q:
         stmt = stmt.where(Company.name.ilike(f"%{q.strip()}%"))
     if watchlisted_only:
         if not watch_ids:
             return []
         stmt = stmt.where(Company.id.in_(watch_ids))
-    rows = (await db.execute(stmt.order_by(Company.name.asc()).limit(100))).scalars().all()
+    rows = (await db.execute(stmt.order_by(Company.name.asc()).limit(250))).scalars().all()
+
+    matched_company_ids: set[UUID] = set()
+    if relevant_only and not has_q and not watchlisted_only:
+        from sqlalchemy.orm import selectinload
+        prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+        if prof and (prof.target_roles or prof.skills_json or prof.profile_embedding is not None):
+            live_jobs = (
+                await db.execute(
+                    select(CanonicalJob)
+                    .where(CanonicalJob.status == "live")
+                    .options(selectinload(CanonicalJob.company))
+                    .limit(400)
+                )
+            ).scalars().all()
+            ps = extract_profile_skills(prof)
+            prt = _role_tokens(prof)
+            pb = detect_domain_bucket(getattr(prof, "domain", None), prof.target_roles, ps, prof.headline)
+            for j in live_jobs:
+                cm = compute_canonical_match(j, prof, company_name=j.company.name if j.company else "", pre_bucket=pb, pre_role_tokens=prt, pre_skills=ps)
+                if cm.passes_best_match_gate:
+                    matched_company_ids.add(j.company_id)
+
     result = []
     for c in rows:
+        is_conn = c.id in connected_ids
+        is_agency = is_staffing_agency(c.name)
+        if relevant_only and not has_q and not watchlisted_only:
+            if is_agency and not is_conn:
+                continue
+            if (connected_ids or matched_company_ids) and not (is_conn or c.id in matched_company_ids):
+                continue
         item = _public_company_summary(c)
         item["watchlisted"] = c.id in watch_ids
+        item["connected"] = is_conn
+        item["matched_jobs"] = c.id in matched_company_ids
         result.append(item)
-    return result
+    result.sort(key=lambda x: (0 if x["watchlisted"] else (1 if x["connected"] else (2 if x["matched_jobs"] else 3)), x["name"].lower()))
+    return result[:100]
 
 
 @router.get("/companies/{company_id}")

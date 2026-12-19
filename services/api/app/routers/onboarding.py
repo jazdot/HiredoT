@@ -25,7 +25,9 @@ from app.ingestion.resume_parser import (
     extract_resume_deterministic,
     extract_text_layout_aware,
 )
+from app.ai.matching import _role_tokens, compute_canonical_match, extract_profile_skills
 from app.ai.pipeline import _profile_to_text
+from app.ingestion.role_taxonomy import detect_domain_bucket
 from app.core.database import get_db
 from app.core.ssrf import validate_public_http_url
 from app.core.security import get_current_user, require_scopes, require_candidate_scopes, require_employer_or_admin
@@ -441,7 +443,35 @@ async def get_onboarding_state(
         completed = profile.onboarding_completed_at is not None
         completed_jits = list(profile.completed_jit_modules or [])
 
+    from sqlalchemy.orm import selectinload
     live_jobs_count = int((await db.execute(select(func.count(CanonicalJob.id)).where(CanonicalJob.status == "live"))).scalar_one() or 0)
+    matched_jobs_count = 0
+    if profile.target_roles or profile.skills_json or profile.profile_embedding is not None:
+        cand_jobs = (
+            await db.execute(
+                select(CanonicalJob)
+                .where(CanonicalJob.status == "live")
+                .options(selectinload(CanonicalJob.company))
+                .order_by(CanonicalJob.first_seen_at.desc())
+                .limit(500)
+            )
+        ).scalars().all()
+        p_skills = extract_profile_skills(profile)
+        p_rt = _role_tokens(profile)
+        p_bucket = detect_domain_bucket(getattr(profile, "domain", None), profile.target_roles, p_skills, profile.headline)
+        for cj in cand_jobs:
+            if compute_canonical_match(
+                cj,
+                profile,
+                now,
+                company_name=cj.company.name if cj.company else "",
+                pre_bucket=p_bucket,
+                pre_role_tokens=p_rt,
+                pre_skills=p_skills,
+            ).passes_best_match_gate:
+                matched_jobs_count += 1
+    else:
+        matched_jobs_count = live_jobs_count
     avg_ats_parse_raw = (
         await db.execute(
             select(func.avg(TailoredResume.ats_parse_score)).where(
@@ -497,6 +527,7 @@ async def get_onboarding_state(
         "recommended_roles": PARSER_DOMAIN_ROLES.get(profile.domain, DOMAIN_ROLE_SUGGESTIONS.get(profile.domain, DOMAIN_ROLE_SUGGESTIONS["custom"])),
         "watchlist_company_ids": [str(cid) for cid in watchlist_ids],
         "live_jobs_count": live_jobs_count,
+        "matched_jobs_count": matched_jobs_count,
         "fresh_jobs_count": fresh_jobs_count,
         "avg_ats_parse_score": avg_ats_parse_score,
         "active_applications_count": active_applications_count,
@@ -618,7 +649,23 @@ async def update_candidate_onboarding(
     )
     readiness_score, readiness_items = _compute_candidate_readiness(profile, len(watchlist_ids), stories_count)
 
-    matched_jobs_count = int((await db.execute(select(func.count(CanonicalJob.id)).where(CanonicalJob.status == "live"))).scalar_one() or 0)
+    from sqlalchemy.orm import selectinload
+    _cand_jobs = (
+        await db.execute(
+            select(CanonicalJob)
+            .where(CanonicalJob.status == "live")
+            .options(selectinload(CanonicalJob.company))
+            .order_by(CanonicalJob.first_seen_at.desc())
+            .limit(500)
+        )
+    ).scalars().all()
+    _ps = extract_profile_skills(profile)
+    _prt = _role_tokens(profile)
+    _pb = detect_domain_bucket(getattr(profile, "domain", None), profile.target_roles, _ps, profile.headline)
+    matched_jobs_count = sum(
+        1 for cj in _cand_jobs
+        if compute_canonical_match(cj, profile, now, company_name=cj.company.name if cj.company else "", pre_bucket=_pb, pre_role_tokens=_prt, pre_skills=_ps).passes_best_match_gate
+    )
     fresh_jobs_count = int(
         (
             await db.execute(

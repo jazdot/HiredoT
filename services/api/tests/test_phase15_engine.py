@@ -86,9 +86,9 @@ def test_layout_aware_two_column_pdf_and_headline_guard():
 
 
 def test_region_board_selection_and_domain_registry():
-    assert resolve_region_and_boards(["Bengaluru"]) == ("IN", ["naukri", "linkedin", "indeed"], "India")
-    assert resolve_region_and_boards(["Dubai, UAE"]) == ("MENA", ["bayt", "linkedin", "indeed"], "UAE")
-    assert resolve_region_and_boards(["San Francisco"]) == ("US", ["linkedin", "indeed", "glassdoor"], "USA")
+    assert resolve_region_and_boards(["Bengaluru"]) == ("IN", ["naukri", "indeed", "linkedin"], "India")
+    assert resolve_region_and_boards(["Dubai, UAE"]) == ("MENA", ["bayt", "indeed", "linkedin"], "UAE")
+    assert resolve_region_and_boards(["San Francisco"]) == ("US", ["indeed", "linkedin", "glassdoor"], "USA")
 
     auto_cos = [c["name"] for c in get_curated_companies_for_domain("Automotive & Embedded", ["Automotive Validation"], ["CANoe"])]
     assert any("Bosch" in n or "Rivian" in n for n in auto_cos)

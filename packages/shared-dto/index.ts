@@ -243,6 +243,7 @@ export interface OnboardingStateDTO {
   recommended_roles: string[];
   watchlist_company_ids: string[];
   live_jobs_count: number;
+  matched_jobs_count?: number;
   fresh_jobs_count: number;
   avg_ats_parse_score?: number | null;
   active_applications_count?: number;
@@ -403,6 +404,9 @@ export interface JobEvaluationDTO {
   overall_score: number;
   recommendation: "strong_apply" | "stretch" | "skip";
   blocks_json: {
+    canonical_match_pct?: number;
+    geo_status?: string;
+    geo_label?: string;
     sub_scores?: {
       technical_fit: number;
       domain_fit: number;
@@ -456,6 +460,16 @@ export interface JobEvaluationDTO {
   updated_at: string;
 }
 
+export interface ResumeDiffSummaryDTO {
+  summary_before?: string;
+  summary_after?: string;
+  skills_before?: string[];
+  skills_promoted?: string[];
+  bullets_changed?: number;
+  bullet_diffs?: Array<{ company: string; role: string; before: string; after: string }>;
+  change_log?: string[];
+}
+
 export interface TailoredResumeDTO {
   id: string;
   user_id: string;
@@ -479,6 +493,7 @@ export interface TailoredResumeDTO {
   ats_parse_score: number;
   typst_source: string;
   pdf_storage_path: string | null;
+  diff_summary_json?: ResumeDiffSummaryDTO;
   version: number;
   created_at: string;
 }

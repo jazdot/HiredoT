@@ -6,12 +6,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  CheckCircle2,
   FileUp,
   Moon,
   Plus,
   Rocket,
   ShieldCheck,
-  Sparkles,
   Sun,
   X,
 } from "lucide-react";
@@ -763,7 +763,7 @@ export function OnboardingFlow({
               ) : (
                 <div className="py-4 text-center space-y-4" data-testid="onboarding-launchpad">
                   <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-goldSoft border border-gold/40 text-gold">
-                    <Sparkles className="w-6 h-6" />
+                    <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <div>
                     <h2 className="text-lg font-bold text-inkPrimary">You're all set!</h2>

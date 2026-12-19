@@ -13,7 +13,7 @@ from app.core.security import get_current_user, require_scopes, require_candidat
 from app.models.auth import User
 from app.models.jobs import CanonicalJob
 from app.models.pipeline import TailoredResume
-from app.pdf.typst_compiler import tailor_and_verify_resume
+from app.pdf.typst_compiler import SparseProfileError, tailor_and_verify_resume
 from app.schemas.ai import TailoredResumeOut, TailorResumeRequest
 from app.workers.tasks import get_ai_task_state, enqueue_ai_task, set_ai_task_state
 
@@ -89,6 +89,8 @@ async def tailor_resume(
             custom_content=payload.custom_content,
             use_deep=payload.use_deep,
         )
+    except SparseProfileError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return TailoredResumeOut.model_validate(resume)
