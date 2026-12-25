@@ -90,7 +90,7 @@ test.describe("Phase 13 — Visual Restraint, Locked 64px Header, GSAP Hands & S
     });
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
     await page.getByTestId("skip-onboarding-btn").click();
-    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
 
     const header = page.getByTestId("app-header");
     await expect(header).toBeVisible();
@@ -98,7 +98,7 @@ test.describe("Phase 13 — Visual Restraint, Locked 64px Header, GSAP Hands & S
     expect(hBoxTop && Math.round(hBoxTop.y) === 0 && Math.round(hBoxTop.height) === 64).toBe(true);
 
     await page.goto("/feed");
-    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
+    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
     await assertNoBannedFluff(page, "/feed");
     await page.evaluate(() => window.scrollTo(0, 600));
     const hBoxScrolled = await header.boundingBox();
@@ -119,20 +119,20 @@ test.describe("Phase 13 — Visual Restraint, Locked 64px Header, GSAP Hands & S
 
     promoteCanaryAdmin(candEmail);
     await page.reload();
-    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("menu-drawer-button").click();
     await expect(page.getByTestId("admin-view-employer")).toBeVisible();
     await page.getByTestId("nav-admin-console").click();
     await expect(page.getByTestId("admin-console-page")).toBeVisible();
     await page.getByRole("button", { name: /Runner & Logs/i }).click();
     await expect(page.getByText("Watchlist Scanner")).toBeVisible();
 
-    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("menu-drawer-button").click();
     await page.getByTestId("admin-view-employer").click();
     await expect(page).toHaveURL(/\/employer\/cockpit/);
-    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("menu-drawer-button").click();
     await page.getByTestId("admin-view-candidate").click();
     await expect(page).toHaveURL(/\/cockpit/);
-    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("menu-drawer-button").click();
     await page.getByTestId("account-signout-button").click();
     await expect(page).toHaveURL(/\/login/);
 

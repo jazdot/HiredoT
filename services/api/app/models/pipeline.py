@@ -205,3 +205,22 @@ class InboundEmailLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     applied_automatically: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     extracted_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+
+class ApplyIntent(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "apply_intents"
+    __table_args__ = (
+        UniqueConstraint("user_id", "canonical_job_id", name="uq_apply_intent_user_job"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    canonical_job_id: Mapped[UUID] = mapped_column(
+        ForeignKey("canonical_jobs.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    clicked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True, nullable=False)
+    prompted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    feedback_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)

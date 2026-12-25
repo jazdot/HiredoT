@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useTheme } from "../context/ThemeContext";
 
@@ -41,6 +41,20 @@ export function HiredoTLogo({
   const pinionRef = useRef<SVGCircleElement | null>(null);
   const wordmarkRef = useRef<SVGGElement | null>(null);
   const lastSpinRef = useRef<number>(triggerSpin);
+  const wordTextRef = useRef<SVGTextElement | null>(null);
+  const [subAlign, setSubAlign] = useState<{ x: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (variant === "mark" || !wordTextRef.current) return;
+    try {
+      const bb = wordTextRef.current.getBBox();
+      if (bb.width > 10) {
+        setSubAlign({ x: bb.x, width: bb.width });
+      }
+    } catch {
+      // jsdom does not implement getBBox
+    }
+  }, [variant]);
 
   useEffect(() => {
     if (prefersStaticLogo() || !rootRef.current) return;
@@ -250,6 +264,8 @@ export function HiredoTLogo({
         </svg>
         <g ref={wordmarkRef}>
           <text
+            ref={wordTextRef}
+            data-logo-wordmark="true"
             x="135"
             y="168"
             fill={inkPrimary}
@@ -264,14 +280,16 @@ export function HiredoTLogo({
             <tspan fill={accentGold}>T</tspan>
           </text>
           <text
-            x="135"
-            y="196"
+            data-logo-subtext="true"
+            x={subAlign ? subAlign.x : 51}
+            y="194"
+            textLength={subAlign ? subAlign.width : 168}
+            lengthAdjust="spacing"
             fill={inkPrimary}
-            textAnchor="middle"
+            textAnchor="start"
             fontFamily="'JetBrains Mono', monospace"
-            fontSize="13.5"
+            fontSize="13"
             fontWeight="600"
-            letterSpacing="3.4"
           >
             <tspan fill={inkPrimary}>HIRED </tspan>
             <tspan fill={inkMuted}>ON </tspan>
@@ -297,6 +315,8 @@ export function HiredoTLogo({
       </svg>
       <g ref={wordmarkRef}>
         <text
+          ref={wordTextRef}
+          data-logo-wordmark="true"
           x="108"
           y="63"
           fill={inkPrimary}
@@ -310,13 +330,16 @@ export function HiredoTLogo({
           <tspan fill={accentGold}>T</tspan>
         </text>
         <text
-          x="110"
+          data-logo-subtext="true"
+          x={subAlign ? subAlign.x : 108}
           y="87"
+          textLength={subAlign ? subAlign.width : 196}
+          lengthAdjust="spacing"
           fill={inkPrimary}
+          textAnchor="start"
           fontFamily="'JetBrains Mono', monospace"
-          fontSize="15"
+          fontSize="14"
           fontWeight="600"
-          letterSpacing="3.6"
         >
           <tspan fill={inkPrimary}>HIRED </tspan>
           <tspan fill={inkMuted}>ON </tspan>

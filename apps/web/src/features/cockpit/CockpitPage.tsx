@@ -176,9 +176,7 @@ export function CockpitPage() {
 
   return (
     <div ref={rootRef} className="space-y-6">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-bold text-inkPrimary">Home</h1>
-      </div>
+      {/* Active Home dock pill indicates current section (redundant Home h1 removed) */}
 
       {/* Section 1 — Top Match Hero Card (p-6, 48px primary CTAs) */}
       <Card data-cockpit-card className="p-6 space-y-4">

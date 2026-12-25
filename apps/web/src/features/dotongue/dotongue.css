@@ -1,0 +1,134 @@
+/* doTongue Studio — tactile uploader, waveform & completion choreography */
+
+.dt-studio-bg {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+}
+
+/* Tactile Upload Pill */
+.dt-upload-shell {
+  border-radius: 9999px;
+  padding: 6px;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  box-shadow: 0 8px 24px -14px rgba(24, 24, 27, 0.14), 0 1px 2px rgba(24, 24, 27, 0.04);
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-width 360px cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+html.dark .dt-upload-shell {
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+}
+
+.dt-upload-shell.is-dragover {
+  background-color: #EBF6EE;
+  border-style: dashed;
+  border-color: #168A45;
+  transform: scale(1.015);
+}
+
+html.dark .dt-upload-shell.is-dragover {
+  background-color: rgba(22, 138, 69, 0.14);
+  border-color: #2EB664;
+}
+
+.dt-upload-shell.is-error {
+  background-color: #FDECEC;
+  border-color: #D94848;
+  animation: dt-shake 300ms ease-in-out;
+}
+
+html.dark .dt-upload-shell.is-error {
+  background-color: rgba(217, 72, 72, 0.16);
+  border-color: #E05A5A;
+}
+
+.dt-upload-shell.is-complete {
+  border-color: #138A42;
+  background-color: #138A42;
+}
+
+.dt-upload-fill {
+  background: linear-gradient(90deg, #138A42 0%, #138A42 82%, rgba(19, 138, 66, 0.35) 96%, rgba(19, 138, 66, 0) 100%);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes dt-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  88% { transform: translateX(2px); }
+}
+
+@keyframes dt-float-badge {
+  0%, 100% { transform: translateY(0) rotate(-6deg); }
+  50% { transform: translateY(-4px) rotate(-3deg); }
+}
+
+.dt-float-badge {
+  animation: dt-float-badge 1.6s ease-in-out infinite;
+}
+
+@keyframes dt-check-draw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.dt-check-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: dt-check-draw 220ms ease-out forwards;
+}
+
+@keyframes dt-sparkle-pop {
+  0% { opacity: 0; transform: translate(0, 4px) scale(0.4); }
+  45% { opacity: 1; transform: translate(var(--dx, 6px), var(--dy, -8px)) scale(1.1); }
+  100% { opacity: 0; transform: translate(calc(var(--dx, 6px) * 1.5), calc(var(--dy, -8px) * 1.8)) scale(0.5); }
+}
+
+.dt-sparkle {
+  animation: dt-sparkle-pop 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Acoustic Waveform Bars */
+@keyframes dt-wave-bar {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.55; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+.dt-wave-bar {
+  transform-origin: center;
+  animation: dt-wave-bar 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* Completion emerald border glow */
+@keyframes dt-complete-glow {
+  0% { box-shadow: 0 0 0 0 rgba(19, 138, 66, 0.42), var(--card-shadow); border-color: #138A42; }
+  60% { box-shadow: 0 0 0 5px rgba(19, 138, 66, 0.14), var(--card-shadow); border-color: #138A42; }
+  100% { box-shadow: var(--card-shadow); border-color: var(--border-subtle); }
+}
+
+.dt-complete-glow {
+  animation: dt-complete-glow 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-upload-shell,
+  .dt-upload-fill,
+  .dt-float-badge,
+  .dt-check-path,
+  .dt-sparkle,
+  .dt-wave-bar,
+  .dt-complete-glow {
+    animation: none !important;
+    transition: none !important;
+  }
+  .dt-check-path {
+    stroke-dashoffset: 0;
+  }
+}

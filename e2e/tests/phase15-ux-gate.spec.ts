@@ -48,7 +48,7 @@ test.describe("Phase 15 Gate B — UX Laws, Compact JobCard, 48px Targets & Clea
     await page.getByTestId("skip-onboarding-btn").click();
 
     // 1. Mobile Home (390x844) — clean 3-section layout, zero forbidden strings
-    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
     await expect(page.getByText("Matches", { exact: true })).toBeVisible();
     await expect(page.getByText("Active", { exact: true })).toBeVisible();
     await expect(page.getByText("Interviews", { exact: true })).toBeVisible();
@@ -60,7 +60,7 @@ test.describe("Phase 15 Gate B — UX Laws, Compact JobCard, 48px Targets & Clea
 
     // 2. Mobile Jobs (390x844) — @glean_ux compact card height <=148px & >=3 cards starting above fold
     await page.goto("/feed");
-    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
+    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
     const cards = page.getByTestId("job-card");
     await expect(cards.first()).toBeVisible();
     const count = await cards.count();
@@ -81,11 +81,11 @@ test.describe("Phase 15 Gate B — UX Laws, Compact JobCard, 48px Targets & Clea
     const filtersBox = await page.getByRole("button", { name: "Filters" }).boundingBox();
     expect(filtersBox && filtersBox.height >= 44, `Filters button too small: ${filtersBox?.height}`).toBe(true);
 
-    // Check card tap opens drawer + Open Posting >=44px
+    // Check card tap opens drawer + Apply >=44px
     await cards.first().click();
-    await expect(page.getByRole("link", { name: /Open Posting/i })).toBeVisible();
-    const applyBox = await page.getByRole("link", { name: /Open Posting/i }).boundingBox();
-    expect(applyBox && applyBox.height >= 44, `Open Posting button too small: ${applyBox?.height}`).toBe(true);
+    await expect(page.getByRole("link", { name: /^Apply$/i })).toBeVisible();
+    const applyBox = await page.getByRole("link", { name: /^Apply$/i }).boundingBox();
+    expect(applyBox && applyBox.height >= 44, `Apply button too small: ${applyBox?.height}`).toBe(true);
     await page.getByLabel("Close evaluation drawer").click();
 
     // 3. Check forbidden strings + zero overflow across all routes x 390/980/1440 x Light/Dark

@@ -2,7 +2,11 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from pathlib import Path
+import time
+from uuid import uuid4
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -270,3 +274,128 @@ async def get_autofill_bundle(
         "deal_breakers": profile.deal_breakers_json or {},
         "verified_stories_count": stories_cnt,
     }
+
+
+MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
+@router.post("/resume-file")
+async def upload_profile_resume_file(
+    file: UploadFile = File(...),
+    async_mode: bool = Query(default=False),
+    auto_apply: bool = Query(default=True),
+    user: User = Depends(require_candidate_scopes("profile:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.ai.llm_router import generate_embeddings_batch
+    from app.ingestion.resume_parser import extract_resume_deterministic, extract_text_layout_aware, parse_resume_with_llm
+    from app.ingestion.resume_vault import apply_parsed_resume_to_profile, save_uploaded_resume_file
+
+    raw = await file.read(MAX_RESUME_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_RESUME_UPLOAD_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Resume exceeds 5 MB limit")
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file uploaded")
+
+    try:
+        extracted_text = extract_text_layout_aware(raw, (file.filename or "resume.pdf").lower())
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not read document: {exc}") from exc
+    if not extracted_text.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No selectable text found in uploaded document")
+
+    profile = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+    if not profile:
+        profile = CandidateProfile(user_id=user.id, contact_json={"full_name": user.full_name, "email": user.email})
+        db.add(profile)
+        await db.flush()
+
+    uploaded_meta = save_uploaded_resume_file(
+        profile,
+        raw_bytes=raw,
+        original_filename=file.filename or "resume.pdf",
+        content_type=file.content_type,
+        extracted_text=extracted_text,
+    )
+    preview = extract_resume_deterministic(extracted_text, user.full_name, user.email)
+    counts = apply_parsed_resume_to_profile(profile, preview, user) if auto_apply else {}
+    vecs, _ = await generate_embeddings_batch(db, user.id, [_profile_to_text(profile)], allow_system_embed=True)
+    if vecs:
+        profile.profile_embedding = vecs[0]
+    await db.commit()
+    await db.refresh(profile)
+
+    if not async_mode:
+        return {
+            "status": "completed",
+            "uploaded_resume": uploaded_meta,
+            "result": preview,
+            "merged_counts": counts,
+            "profile": ProfileOut.model_validate(profile).model_dump(mode="json"),
+        }
+
+    from app.workers.tasks import enqueue_ai_task, set_ai_task_state
+    task_id = str(uuid4())
+    await set_ai_task_state(
+        task_id,
+        {
+            "task_id": task_id,
+            "user_id": str(user.id),
+            "status": "queued",
+            "stage": "AI extracting experience & skills…",
+            "started_at": time.time(),
+            "result": preview,
+            "uploaded_resume": uploaded_meta,
+        },
+    )
+    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000], auto_apply)
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            "task_id": task_id,
+            "status": "queued",
+            "stage": "AI extracting experience & skills…",
+            "poll_url": f"/api/v1/onboarding/parse-resume/tasks/{task_id}",
+            "uploaded_resume": uploaded_meta,
+            "preview": preview,
+        },
+    )
+
+
+@router.get("/resume-file")
+async def get_profile_resume_file(
+    download: bool = Query(default=False),
+    user: User = Depends(require_candidate_scopes("profile:read")),
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    profile = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+    if not profile or not profile.uploaded_resume_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No uploaded resume found")
+    fp = Path(profile.uploaded_resume_path)
+    if not fp.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored resume file missing")
+    headers = {}
+    fname = profile.uploaded_resume_filename or fp.name
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+    else:
+        headers["Content-Disposition"] = f'inline; filename="{fname}"'
+    return FileResponse(
+        path=str(fp),
+        media_type=profile.uploaded_resume_mime or "application/pdf",
+        headers=headers,
+    )
+
+
+@router.delete("/resume-file", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_profile_resume_file(
+    user: User = Depends(require_candidate_scopes("profile:write")),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    from app.ingestion.resume_vault import delete_uploaded_resume_file
+    profile = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+    if not profile:
+        return None
+    delete_uploaded_resume_file(profile)
+    await db.commit()
+    return None

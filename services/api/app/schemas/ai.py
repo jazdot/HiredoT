@@ -70,6 +70,7 @@ class ProfileOut(BaseModel):
     onboarding_completed_at: datetime | None = None
     onboarding_step: int = 0
     completed_jit_modules: list = Field(default_factory=list)
+    uploaded_resume: dict[str, Any] = Field(default_factory=dict)
     updated_at: datetime
 
 

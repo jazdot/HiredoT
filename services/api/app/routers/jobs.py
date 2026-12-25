@@ -319,7 +319,7 @@ async def list_jobs(
     min_match: int | None = Query(default=None, ge=0, le=99),
     include_all: bool = Query(default=False),
     sort: str = Query(default="best_match"),
-    limit: int = Query(default=25, ge=1, le=100),
+    limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ) -> JobFeedResponse:
@@ -424,7 +424,7 @@ async def list_jobs(
     match_map: dict[UUID, int] = {}
     if use_best_match and prof is not None:
         all_candidates = (
-            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc()).limit(500))
+            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc(), CanonicalJob.id.desc()).limit(2000))
         ).scalars().all()
         from app.ai.matching import _role_tokens
         pre_skills = extract_profile_skills(prof)
@@ -455,7 +455,7 @@ async def list_jobs(
             if min_match is not None and cm.match_pct < min_match:
                 continue
             scored.append((cm.raw_score, j.first_seen_at, cm.match_pct, j))
-        scored.sort(key=lambda tup: (tup[0], tup[1]), reverse=True)
+        scored.sort(key=lambda tup: (round(tup[0], 6), tup[1].timestamp(), str(tup[3].id)), reverse=True)
         total = len(scored)
         page_rows = scored[offset : offset + limit]
         jobs = [tup[3] for tup in page_rows]
@@ -466,7 +466,7 @@ async def list_jobs(
             count_stmt = count_stmt.where(*conditions)
         total = int((await db.execute(count_stmt)).scalar_one() or 0)
         jobs = (
-            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc()).offset(offset).limit(limit))
+            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc(), CanonicalJob.id.desc()).offset(offset).limit(limit))
         ).scalars().all()
         if prof is not None:
             for j in jobs:
@@ -512,6 +512,8 @@ async def list_jobs(
         total=total,
         limit=limit,
         offset=offset,
+        has_more=(offset + len(jobs)) < total,
+        next_offset=(offset + len(jobs)) if (offset + len(jobs)) < total else None,
     )
 
 

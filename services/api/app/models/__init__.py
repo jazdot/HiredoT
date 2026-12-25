@@ -6,6 +6,7 @@ from app.models.observability import AiUsageLog, EmployerProfile
 from app.models.pipeline import (
     Application,
     ApplicationEvent,
+    ApplyIntent,
     Contact,
     InboundEmailLog,
     Interview,
@@ -36,6 +37,7 @@ __all__ = [
     "TailoredResume",
     "Application",
     "ApplicationEvent",
+    "ApplyIntent",
     "Contact",
     "Interview",
     "Task",

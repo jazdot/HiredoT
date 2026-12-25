@@ -43,6 +43,22 @@ export function PipelinePage() {
     queryFn: () => api.listApplications(),
   });
 
+  const { data: pendingIntents = [] } = useQuery({
+    queryKey: ["pending-apply-intents"],
+    queryFn: api.listPendingIntents,
+  });
+
+  const resolveIntentMut = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "applied" | "dismiss" }) =>
+      api.resolveApplyIntent(id, { action }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pending-apply-intents"] });
+      qc.invalidateQueries({ queryKey: ["applications"] });
+      qc.invalidateQueries({ queryKey: ["onboarding-state"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+
   const { data: events = [] } = useQuery({
     queryKey: ["app-events", selectedApp?.id],
     queryFn: () => api.listApplicationEvents(selectedApp!.id),
@@ -77,10 +93,9 @@ export function PipelinePage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <h1 className="text-xl font-bold text-inkPrimary">Applications</h1>
-          <span className="px-2 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
-            {apps.length}
+        <div className="flex items-center gap-2">
+          <span className="px-2.5 py-1 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary font-medium">
+            {apps.length} tracked
           </span>
         </div>
 
@@ -108,6 +123,54 @@ export function PipelinePage() {
           </div>
         </div>
       </div>
+
+      {pendingIntents.length > 0 && (
+        <Card
+          data-testid="pending-intents-card"
+          className="p-4 border-gold/40 bg-goldSoft/45 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-inkPrimary">
+              Finish marking applied ({pendingIntents.length})
+            </h2>
+          </div>
+          <div className="space-y-2">
+            {pendingIntents.map((intent) => (
+              <div
+                key={intent.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-surface border border-borderSubtle"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-inkPrimary break-words">{intent.job_title}</p>
+                  <p className="text-xs text-inkSecondary break-words">
+                    {intent.company_name} · {intent.location_raw}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    pill
+                    className="h-11"
+                    data-testid={`mark-applied-intent-${intent.id}`}
+                    onClick={() => resolveIntentMut.mutate({ id: intent.id, action: "applied" })}
+                    disabled={resolveIntentMut.isPending}
+                  >
+                    Mark Applied
+                  </Button>
+                  <button
+                    type="button"
+                    aria-label={`Dismiss ${intent.job_title}`}
+                    onClick={() => resolveIntentMut.mutate({ id: intent.id, action: "dismiss" })}
+                    className="w-10 h-10 rounded-full hover:bg-subtle text-inkMuted flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <JitSetupBanner moduleId="pipeline_sync" />
 

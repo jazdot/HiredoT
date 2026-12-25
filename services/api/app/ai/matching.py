@@ -142,8 +142,21 @@ def compute_canonical_match(
     wants_remote = not (profile.work_modes or []) or any(
         str(w).lower() == "remote" for w in (profile.work_modes or [])
     )
+    eff_locs = list(profile.target_locations or [])
+    if not eff_locs:
+        clinks = getattr(profile, "contact_links_json", None) or {}
+        cjson = getattr(profile, "contact_json", None) or {}
+        dplan = getattr(profile, "discovery_plan_json", None) or {}
+        for cand_loc in (
+            clinks.get("city"),
+            cjson.get("location"),
+            ", ".join(x for x in [dplan.get("inferred_home_city"), dplan.get("inferred_home_country")] if x),
+        ):
+            if cand_loc and str(cand_loc).strip():
+                eff_locs.append(str(cand_loc).strip())
+                break
     geo_status, loc_score, geo_label = locations_compatible(
-        profile.target_locations,
+        eff_locs,
         job.location_raw,
         job.location_country,
         job.work_mode,

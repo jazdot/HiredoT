@@ -51,7 +51,15 @@ class Settings(BaseSettings):
     inbound_webhook_secret: str = "dev-inbound-secret"
     pdf_storage_dir: str = "./storage/resumes"
 
+    # doTongue Studio (VoXtream3 TTS proxy — server-side only)
+    dotongue_tts_base_url: str = "http://10.120.11.164:8000"
+    dotongue_tts_api_key: str = ""
+    dotongue_storage_dir: str = "/app/storage/dotongue"
+
     admin_emails: str = ""
+
+    def resolved_dotongue_api_key(self) -> str:
+        return (self.dotongue_tts_api_key or self.default_llm_api_key or "").strip()
 
     def parsed_invite_codes(self) -> set[str]:
         return {c.strip() for c in (self.registration_invite_codes or "").split(",") if c.strip()}

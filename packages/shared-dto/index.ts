@@ -92,11 +92,33 @@ export interface CanonicalJobDTO {
   user_application_stage: ApplicationStage | null;
 }
 
+export interface UploadedResumeDTO {
+  has_file: boolean;
+  filename?: string | null;
+  mime?: string | null;
+  size_bytes?: number | null;
+  uploaded_at?: string | null;
+}
+
+export interface PendingApplyIntentDTO {
+  id: string;
+  canonical_job_id: string;
+  job_title: string;
+  company_name: string;
+  location_raw: string;
+  direct_apply_url: string;
+  status: "pending" | "prompt_skipped" | "confirmed_applied" | "dismissed";
+  clicked_at: string;
+  prompted_at?: string | null;
+}
+
 export interface JobFeedResponseDTO {
   items: CanonicalJobDTO[];
   total: number;
   limit: number;
   offset: number;
+  has_more?: boolean;
+  next_offset?: number | null;
 }
 
 export interface JobCaptureRequestDTO {
@@ -194,6 +216,7 @@ export interface CandidateProfileDTO {
   onboarding_completed_at?: string | null;
   onboarding_step?: number;
   completed_jit_modules?: string[];
+  uploaded_resume?: UploadedResumeDTO;
   updated_at: string;
 }
 

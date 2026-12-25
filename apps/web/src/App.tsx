@@ -23,6 +23,7 @@ import { EmployerCockpitPage } from "./features/employer/EmployerCockpitPage";
 import { EmployerRolesPage } from "./features/employer/EmployerRolesPage";
 import { EmployerApplicantsPage } from "./features/employer/EmployerApplicantsPage";
 import { EmployerCompanyPage } from "./features/employer/EmployerCompanyPage";
+import { DoTongueStudioPage } from "./features/dotongue/DoTongueStudioPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -139,6 +140,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Navigate to={defaultHome} replace />} />
+      <Route path="/dotongue" element={<DoTongueStudioPage />} />
       <Route element={<ProtectedWorkspace />}>
         <Route path="/" element={<Navigate to={defaultHome} replace />} />
         <Route path="/onboarding" element={<Outlet />} />
@@ -165,6 +167,7 @@ function AppRoutes() {
             <Route path="/share-capture" element={<ShareCapturePage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
             <Route path="/studio" element={<StudioPage />} />
+            <Route path="/profile" element={<StudioPage />} />
             <Route path="/crm" element={<CrmPage />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
             <Route path="*" element={<Navigate to="/cockpit" replace />} />
