@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.core.database import reset_engine
 from app.core.rate_limit import close_redis
 from app.mcp import server as mcp_server
-from app.routers import admin, ai_settings, analytics, applications, auth, crm, email_sync, employer, evaluations, export, health, jobs, onboarding, ops, profile, resumes
+from app.routers import admin, ai_settings, analytics, applications, auth, crm, dotongue, email_sync, employer, evaluations, export, health, jobs, onboarding, ops, profile, resumes
 
 
 logger = logging.getLogger("hiredot.security")
@@ -59,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(email_sync.router)
     app.include_router(employer.router)
     app.include_router(export.router)
+    app.include_router(dotongue.router)
     app.include_router(mcp_server.router)
     return app
 
