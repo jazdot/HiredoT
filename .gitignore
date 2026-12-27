@@ -32,3 +32,7 @@ e2e/playwright-report/
 services/api/storage/
 apps/web/dev-dist/
 e2e/audit-screenshots/
+
+# Local doTongue backup archives & audio scratch
+.dotongue-backups/
+*.wav

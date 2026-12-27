@@ -49,7 +49,7 @@ _STREAM_SYSTEM_PROMPT = (
     '"penalties":{"missing_must_have_count":0-5,"experience_gap_flag":bool,"legitimacy_risk_flag":bool},'
     '"prompt_injection_detected":bool}\n'
     "Limits: max 3 req_match_gaps, max 2 tailoring_plan, max 2 star_hooks. Be concise (~180 tokens total). "
-    "English only. NEVER output overall_score or markdown fences."
+    "English only. NEVER echo JSON field names like years_experience, proof_points, or MasterProfile; write natural English. NEVER output overall_score or markdown fences."
 )
 
 _ORDERED_STREAM_SCHEMA: dict[str, Any] = {
@@ -94,6 +94,24 @@ _ORDERED_STREAM_SCHEMA: dict[str, Any] = {
     ],
     "additionalProperties": False,
 }
+
+
+
+
+def _humanize_eval_text(val: Any) -> Any:
+    if isinstance(val, str):
+        s = val
+        s = re.sub(r"\bno\s+years_experience\b", "Add years of experience in Profile", s, flags=re.I)
+        s = re.sub(r"\bno\s+proof_points\b", "Add a project or metric in Profile", s, flags=re.I)
+        s = re.sub(r"\byears_experience\b", "years of experience", s, flags=re.I)
+        s = re.sub(r"\bproof_points\b", "key achievements", s, flags=re.I)
+        s = re.sub(r"\bmaster_?profile\b", "your profile", s, flags=re.I)
+        return s
+    if isinstance(val, list):
+        return [_humanize_eval_text(x) for x in val]
+    if isinstance(val, dict):
+        return {k: _humanize_eval_text(v) for k, v in val.items()}
+    return val
 
 
 def format_sse(event: str, data: dict[str, Any]) -> str:
@@ -266,7 +284,7 @@ async def stream_evaluation_sse(
                                                 emitted_sections.add("overview")
                                                 yield format_sse(
                                                     "section",
-                                                    {"section": "overview", "data": {"real_scope": val}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
+                                                    {"section": "overview", "data": {"real_scope": _humanize_eval_text(val)}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
                                                 )
                                         if "skills" not in emitted_sections:
                                             ok, val = _try_extract_json_key(raw_buf, "req_match_gaps")
@@ -274,7 +292,7 @@ async def stream_evaluation_sse(
                                                 emitted_sections.add("skills")
                                                 yield format_sse(
                                                     "section",
-                                                    {"section": "skills", "data": {"req_match_gaps": val}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
+                                                    {"section": "skills", "data": {"req_match_gaps": _humanize_eval_text(val)}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
                                                 )
                                         if "pay_level" not in emitted_sections:
                                             ok_c, val_c = _try_extract_json_key(raw_buf, "comp_benchmark")
@@ -283,7 +301,7 @@ async def stream_evaluation_sse(
                                                 emitted_sections.add("pay_level")
                                                 yield format_sse(
                                                     "section",
-                                                    {"section": "pay_level", "data": {"comp_benchmark": val_c, "level_strategy": val_l}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
+                                                    {"section": "pay_level", "data": {"comp_benchmark": _humanize_eval_text(val_c), "level_strategy": _humanize_eval_text(val_l)}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
                                                 )
                                         if "resume_tips" not in emitted_sections:
                                             ok, val = _try_extract_json_key(raw_buf, "tailoring_plan")
@@ -291,7 +309,7 @@ async def stream_evaluation_sse(
                                                 emitted_sections.add("resume_tips")
                                                 yield format_sse(
                                                     "section",
-                                                    {"section": "resume_tips", "data": {"tailoring_plan": val}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
+                                                    {"section": "resume_tips", "data": {"tailoring_plan": _humanize_eval_text(val)}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
                                                 )
                                         if "interview_prep" not in emitted_sections:
                                             ok, val = _try_extract_json_key(raw_buf, "star_hooks")
@@ -299,7 +317,7 @@ async def stream_evaluation_sse(
                                                 emitted_sections.add("interview_prep")
                                                 yield format_sse(
                                                     "section",
-                                                    {"section": "interview_prep", "data": {"star_hooks": val}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
+                                                    {"section": "interview_prep", "data": {"star_hooks": _humanize_eval_text(val)}, "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
                                                 )
 
             cleaned_json = raw_buf.strip()
@@ -357,7 +375,7 @@ async def stream_evaluation_sse(
             stage1_exp_gap=triage.has_exp_gap,
         )
 
-    blocks_dict = eval_output.model_dump()
+    blocks_dict = _humanize_eval_text(eval_output.model_dump())
     blocks_dict["canonical_match_pct"] = instant["match_pct"]
     blocks_dict["geo_status"] = instant["geo_status"]
     blocks_dict["geo_label"] = instant["geo_label"]

@@ -19,6 +19,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.ai.calibration import extract_jd_skills
 from app.ai.llm_router import generate_embeddings_batch
 from app.ingestion.discovery import get_user_discovery_status, set_user_discovery_status
+from app.ingestion.resume_vault import apply_parsed_resume_to_profile, save_uploaded_resume_file
 from app.ingestion.domain_ats_registry import get_curated_companies_for_domain
 from app.ingestion.resume_parser import (
     DOMAIN_ROLE_SUGGESTIONS as PARSER_DOMAIN_ROLES,
@@ -269,7 +270,9 @@ class EmployerOnboardingPatch(BaseModel):
 async def parse_resume_upload(
     file: UploadFile = File(...),
     async_mode: bool = Query(default=False),
+    auto_apply: bool = Query(default=True),
     user: User = Depends(require_candidate_scopes("profile:write")),
+    db: AsyncSession = Depends(get_db),
 ):
     filename = (file.filename or "").lower()
     raw = await file.read(MAX_RESUME_BYTES + 1)
@@ -289,6 +292,22 @@ async def parse_resume_upload(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No selectable text found in uploaded document")
 
     preview = extract_resume_deterministic(extracted_text, user.full_name, user.email)
+    prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
+    if not prof:
+        prof = CandidateProfile(user_id=user.id, contact_json={"full_name": user.full_name, "email": user.email})
+        db.add(prof)
+        await db.flush()
+    uploaded_meta = save_uploaded_resume_file(
+        prof,
+        raw_bytes=raw,
+        original_filename=file.filename or "resume.pdf",
+        content_type=file.content_type,
+        extracted_text=extracted_text,
+    )
+    if auto_apply:
+        apply_parsed_resume_to_profile(prof, preview, user)
+    await db.commit()
+    preview["uploaded_resume"] = uploaded_meta
     if not async_mode:
         return preview
 
@@ -306,7 +325,7 @@ async def parse_resume_upload(
             "result": preview,
         },
     )
-    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000])
+    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000], auto_apply)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         content={
@@ -453,7 +472,7 @@ async def get_onboarding_state(
                 .where(CanonicalJob.status == "live")
                 .options(selectinload(CanonicalJob.company))
                 .order_by(CanonicalJob.first_seen_at.desc())
-                .limit(500)
+                .limit(2000)
             )
         ).scalars().all()
         p_skills = extract_profile_skills(profile)
@@ -656,7 +675,7 @@ async def update_candidate_onboarding(
             .where(CanonicalJob.status == "live")
             .options(selectinload(CanonicalJob.company))
             .order_by(CanonicalJob.first_seen_at.desc())
-            .limit(500)
+            .limit(2000)
         )
     ).scalars().all()
     _ps = extract_profile_skills(profile)

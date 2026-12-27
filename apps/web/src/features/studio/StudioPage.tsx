@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -6,14 +6,20 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  Eye,
   FileCode2,
+  FileText,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Trash2,
+  Upload,
+  X,
 } from "lucide-react";
 import { api } from "../../api/client";
 import { PdfPreviewCanvas } from "../../components/PdfPreviewCanvas";
 import { JitSetupBanner } from "../../components/JitSetupBanner";
+import { ResumeUploadAnimator } from "../../components/ResumeUploadAnimator";
 import { cleanDisplayName } from "../../lib/format";
 import type { ExperienceItemDTO, TailoredResumeDTO } from "../../api/types";
 import {
@@ -26,12 +32,20 @@ import {
   SkeletonList,
 } from "../../components/ui";
 
+function formatBytes(n?: number | null): string {
+  if (!n) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function StudioPage() {
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const initialJobId = searchParams.get("job") || "";
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [tab, setTab] = useState<"tailor" | "profile" | "stories">("tailor");
+  const [tab, setTab] = useState<"profile" | "tailor" | "stories">(initialJobId ? "tailor" : "profile");
   const [resultTab, setResultTab] = useState<"changes" | "preview" | "pdf">("changes");
   const [selectedJobId, setSelectedJobId] = useState(initialJobId);
   const [lastCreated, setLastCreated] = useState<{ jobId: string; resume: TailoredResumeDTO } | null>(null);
@@ -39,6 +53,17 @@ export function StudioPage() {
   const [showProfileJson, setShowProfileJson] = useState(false);
   const [rawProfileJson, setRawProfileJson] = useState("");
   const [jsonErr, setJsonErr] = useState<string | null>(null);
+
+  // Resume Vault upload state
+  const [uploadState, setUploadState] = useState<{
+    active: boolean;
+    step: number;
+    elapsedMs: number;
+    filename: string;
+    summary: string | null;
+    error: string | null;
+  }>({ active: false, step: 0, elapsedMs: 0, filename: "", summary: null, error: null });
+  const [viewPdfModal, setViewPdfModal] = useState(false);
 
   // Your Profile form state
   const [headline, setHeadline] = useState("");
@@ -93,10 +118,42 @@ export function StudioPage() {
     );
   }, [profile]);
 
-  // Reset result view tab when switching target job so zero stale resume bleeds across jobs
   useEffect(() => {
     setResultTab("changes");
   }, [selectedJobId]);
+
+  const handleResumeUpload = async (file: File) => {
+    const started = Date.now();
+    setUploadState({ active: true, step: 0, elapsedMs: 0, filename: file.name, summary: null, error: null });
+    const timer = window.setInterval(() => {
+      setUploadState((prev) => (prev.active && prev.step < 4 ? { ...prev, elapsedMs: Date.now() - started } : prev));
+    }, 350);
+
+    try {
+      setUploadState((prev) => ({ ...prev, step: 1 }));
+      const resp = await api.uploadResumeFile(file, false, true);
+      setUploadState((prev) => ({ ...prev, step: 2 }));
+      await new Promise((r) => window.setTimeout(r, 250));
+      setUploadState((prev) => ({ ...prev, step: 3 }));
+      await qc.invalidateQueries({ queryKey: ["profile"] });
+      await qc.invalidateQueries({ queryKey: ["onboarding-state"] });
+      await qc.invalidateQueries({ queryKey: ["jobs"] });
+      const c = resp.merged_counts || {};
+      const msg = `Extracted ${c.experiences_count ?? 0} roles, ${c.skills_count ?? 0} skills & ${c.projects_count ?? 0} projects — profile & feed refreshed!`;
+      setUploadState({ active: true, step: 4, elapsedMs: Date.now() - started, filename: file.name, summary: msg, error: null });
+    } catch (err) {
+      setUploadState({
+        active: false,
+        step: 0,
+        elapsedMs: 0,
+        filename: file.name,
+        summary: null,
+        error: (err as Error)?.message || "Could not upload resume",
+      });
+    } finally {
+      window.clearInterval(timer);
+    }
+  };
 
   const matchingResumes = resumes.filter((r) =>
     selectedJobId ? r.canonical_job_id === selectedJobId : !r.canonical_job_id
@@ -109,6 +166,7 @@ export function StudioPage() {
   const selectedJob = (jobsData?.items || []).find((j) => j.id === selectedJobId) || null;
   const isSparseProfile =
     (profile?.experiences_json?.length || 0) === 0 && (profile?.projects_json?.length || 0) === 0;
+  const uploadedResume = profile?.uploaded_resume;
 
   const cleanOffendingClaims = (
     (activeResume?.fact_check_report_json?.offending_claims || []) as Array<{
@@ -202,220 +260,321 @@ export function StudioPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-inkPrimary">Resume</h1>
-
+      <div className="flex items-center justify-between gap-3">
         <PillTrack
           size="sm"
           value={tab}
           onChange={setTab}
           items={[
-            { id: "tailor", label: "Tailor Resume" },
             { id: "profile", label: "Your Profile" },
-            { id: "stories", label: "Interview Stories" },
+            { id: "tailor", label: "Tailor Resume" },
+            { id: "stories", label: "Stories" },
           ]}
         />
       </div>
 
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        className="hidden"
+        data-testid="profile-resume-file-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleResumeUpload(f);
+          e.target.value = "";
+        }}
+      />
+
       <JitSetupBanner moduleId="studio_proof" />
 
       {tab === "profile" && (
-        <Card className="p-4 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-inkPrimary">Your Profile</h2>
-            <div className="flex items-center gap-3">
-              <OptimisticIndicator active={saveProfileMut.isPending} label="Saving profile..." />
-              <button
-                type="button"
-                data-testid="toggle-profile-json"
-                onClick={() => {
-                  if (!showProfileJson) {
-                    setRawProfileJson(
-                      JSON.stringify(
-                        {
-                          headline,
-                          summary,
-                          years_experience: Number(yearsExp) || 0,
-                          skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
-                          experiences,
-                        },
-                        null,
-                        2
-                      )
-                    );
-                    setJsonErr(null);
-                  }
-                  setShowProfileJson((v) => !v);
-                }}
-                className="text-xs font-mono text-inkSecondary hover:text-inkPrimary underline"
-              >
-                {showProfileJson ? "Back to Visual Builder" : "Advanced · Edit JSON"}
-              </button>
-            </div>
-          </div>
-
-          {showProfileJson && (
-            <div className="space-y-2 p-3 rounded-xl bg-canvas border border-borderSubtle">
-              <textarea
-                rows={10}
-                value={rawProfileJson}
-                onChange={(e) => setRawProfileJson(e.target.value)}
-                className="w-full p-2.5 font-mono text-xs bg-surface border border-borderStrong rounded-lg"
-              />
-              {jsonErr && <p className="text-xs text-statusDanger">{jsonErr}</p>}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                pill
-                onClick={() => {
-                  try {
-                    const parsed = JSON.parse(rawProfileJson);
-                    if (typeof parsed.headline === "string") setHeadline(parsed.headline);
-                    if (typeof parsed.summary === "string") setSummary(parsed.summary);
-                    if (parsed.years_experience !== undefined) setYearsExp(String(parsed.years_experience));
-                    if (Array.isArray(parsed.skills)) setSkillsText(parsed.skills.join(", "));
-                    if (Array.isArray(parsed.experiences)) setExperiences(parsed.experiences);
-                    setJsonErr(null);
-                    setShowProfileJson(false);
-                  } catch (e) {
-                    setJsonErr((e as Error).message);
-                  }
-                }}
-              >
-                Apply JSON
+        <div className="space-y-4">
+          {/* Persistent Resume Vault Card — Always visible at top of Your Profile! */}
+          {uploadedResume?.has_file ? (
+            <Card className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3" data-testid="uploaded-resume-card">
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-11 h-11 rounded-2xl bg-goldSoft border border-gold/40 text-[#7A5714] dark:text-gold flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-inkPrimary truncate" data-testid="uploaded-resume-filename">
+                    {uploadedResume.filename}
+                  </p>
+                  <p className="text-xs text-inkSecondary font-mono tabular-nums mt-0.5">
+                    {formatBytes(uploadedResume.size_bytes)}
+                    {uploadedResume.uploaded_at
+                      ? ` · Uploaded ${new Date(uploadedResume.uploaded_at).toLocaleDateString()}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  pill
+                  className="h-11"
+                  data-testid="view-uploaded-resume-btn"
+                  onClick={() => setViewPdfModal(true)}
+                >
+                  <Eye className="w-4 h-4" /> View PDF
+                </Button>
+                <Button
+                  size="sm"
+                  pill
+                  className="h-11"
+                  data-testid="replace-uploaded-resume-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <RefreshCw className="w-4 h-4" /> Replace Resume
+                </Button>
+                <a
+                  href="/api/v1/profile/resume-file?download=true"
+                  className="inline-flex items-center justify-center gap-1.5 h-11 px-3 rounded-full text-xs font-medium text-inkSecondary hover:text-inkPrimary hover:bg-subtle"
+                >
+                  <Download className="w-4 h-4" /> Download
+                </a>
+              </div>
+            </Card>
+          ) : (
+            <Card
+              data-testid="resume-upload-dropzone"
+              className="p-6 border-dashed border-2 border-borderStrong/70 bg-surface/60 text-center space-y-3"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const f = e.dataTransfer.files?.[0];
+                if (f) handleResumeUpload(f);
+              }}
+            >
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-goldSoft text-gold">
+                <Upload className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-inkPrimary">Upload your resume (PDF or DOCX)</p>
+                <p className="text-xs text-inkSecondary">
+                  Stored securely in your Profile Vault and auto-extracted to power job matching.
+                </p>
+              </div>
+              <Button pill className="h-12" onClick={() => fileInputRef.current?.click()}>
+                <Upload className="w-4 h-4" /> Upload Resume
               </Button>
-            </div>
+            </Card>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-inkSecondary mb-1">Headline</label>
-              <input
-                value={headline}
-                onChange={(e) => setHeadline(e.target.value)}
+          {uploadState.active && (
+            <ResumeUploadAnimator
+              activeStep={uploadState.step}
+              elapsedMs={uploadState.elapsedMs}
+              completedSummary={uploadState.summary}
+              filename={uploadState.filename}
+            />
+          )}
+          {uploadState.error && (
+            <Card className="p-3 border-statusDanger/40 bg-statusDanger/10 text-xs text-statusDanger">
+              {uploadState.error}
+            </Card>
+          )}
+
+          <Card className="p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-inkPrimary">Profile Details</h2>
+              <div className="flex items-center gap-3">
+                <OptimisticIndicator active={saveProfileMut.isPending} label="Saving profile..." />
+                <button
+                  type="button"
+                  data-testid="toggle-profile-json"
+                  onClick={() => {
+                    if (!showProfileJson) {
+                      setRawProfileJson(
+                        JSON.stringify(
+                          {
+                            headline,
+                            summary,
+                            years_experience: Number(yearsExp) || 0,
+                            skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
+                            experiences,
+                          },
+                          null,
+                          2
+                        )
+                      );
+                      setJsonErr(null);
+                    }
+                    setShowProfileJson((v) => !v);
+                  }}
+                  className="text-xs font-mono text-inkSecondary hover:text-inkPrimary underline"
+                >
+                  {showProfileJson ? "Back to Visual Builder" : "Advanced · Edit JSON"}
+                </button>
+              </div>
+            </div>
+
+            {showProfileJson && (
+              <div className="space-y-2 p-3 rounded-xl bg-canvas border border-borderSubtle">
+                <textarea
+                  rows={10}
+                  value={rawProfileJson}
+                  onChange={(e) => setRawProfileJson(e.target.value)}
+                  className="w-full p-2.5 font-mono text-xs bg-surface border border-borderStrong rounded-lg"
+                />
+                {jsonErr && <p className="text-xs text-statusDanger">{jsonErr}</p>}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  pill
+                  onClick={() => {
+                    try {
+                      const parsed = JSON.parse(rawProfileJson);
+                      if (typeof parsed.headline === "string") setHeadline(parsed.headline);
+                      if (typeof parsed.summary === "string") setSummary(parsed.summary);
+                      if (parsed.years_experience !== undefined) setYearsExp(String(parsed.years_experience));
+                      if (Array.isArray(parsed.skills)) setSkillsText(parsed.skills.join(", "));
+                      if (Array.isArray(parsed.experiences)) setExperiences(parsed.experiences);
+                      setJsonErr(null);
+                      setShowProfileJson(false);
+                    } catch (e) {
+                      setJsonErr((e as Error).message);
+                    }
+                  }}
+                >
+                  Apply JSON
+                </Button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-inkSecondary mb-1">Headline</label>
+                <input
+                  value={headline}
+                  onChange={(e) => setHeadline(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-inkSecondary mb-1">Years Experience</label>
+                <input
+                  type="number"
+                  value={yearsExp}
+                  onChange={(e) => setYearsExp(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md font-mono tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-inkSecondary mb-1">Summary</label>
+              <textarea
+                rows={3}
+                value={summary}
+                onChange={(e) => setSummary(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
               />
             </div>
+
             <div>
-              <label className="block text-xs font-medium text-inkSecondary mb-1">Years Experience</label>
+              <label className="block text-xs font-medium text-inkSecondary mb-1">
+                Verified Skills (comma-separated)
+              </label>
               <input
-                type="number"
-                value={yearsExp}
-                onChange={(e) => setYearsExp(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md font-mono tabular-nums"
+                value={skillsText}
+                onChange={(e) => setSkillsText(e.target.value)}
+                placeholder="Python, FastAPI, PostgreSQL, Redis"
+                className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-medium text-inkSecondary mb-1">Summary</label>
-            <textarea
-              rows={3}
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
-            />
-          </div>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-inkPrimary">Verified Work Experience</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  pill
+                  onClick={() =>
+                    setExperiences((prev) => [
+                      ...prev,
+                      { company: "", location: "", title: "", dates: "", bullets: [""] },
+                    ])
+                  }
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Role
+                </Button>
+              </div>
 
-          <div>
-            <label className="block text-xs font-medium text-inkSecondary mb-1">
-              Verified Skills (comma-separated)
-            </label>
-            <input
-              value={skillsText}
-              onChange={(e) => setSkillsText(e.target.value)}
-              placeholder="Python, FastAPI, PostgreSQL, Redis"
-              className="w-full px-3 py-2 text-sm bg-canvas border border-borderStrong rounded-md"
-            />
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-inkPrimary">Verified Work Experience</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  setExperiences((prev) => [
-                    ...prev,
-                    { company: "", location: "", title: "", dates: "", bullets: [""] },
-                  ])
-                }
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Role
-              </Button>
+              {experiences.map((exp, idx) => (
+                <Card key={idx} className="p-3 bg-canvas/50 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input
+                      value={exp.company}
+                      onChange={(e) => {
+                        const next = [...experiences];
+                        next[idx] = { ...next[idx], company: e.target.value };
+                        setExperiences(next);
+                      }}
+                      placeholder="Company"
+                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
+                    />
+                    <input
+                      value={exp.title}
+                      onChange={(e) => {
+                        const next = [...experiences];
+                        next[idx] = { ...next[idx], title: e.target.value };
+                        setExperiences(next);
+                      }}
+                      placeholder="Title"
+                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
+                    />
+                    <input
+                      value={exp.dates}
+                      onChange={(e) => {
+                        const next = [...experiences];
+                        next[idx] = { ...next[idx], dates: e.target.value };
+                        setExperiences(next);
+                      }}
+                      placeholder="Dates (2022 - Present)"
+                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
+                    />
+                    <input
+                      value={exp.location || ""}
+                      onChange={(e) => {
+                        const next = [...experiences];
+                        next[idx] = { ...next[idx], location: e.target.value };
+                        setExperiences(next);
+                      }}
+                      placeholder="Location"
+                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
+                    />
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={(exp.bullets || []).join("\n")}
+                    onChange={(e) => {
+                      const next = [...experiences];
+                      next[idx] = { ...next[idx], bullets: e.target.value.split("\n") };
+                      setExperiences(next);
+                    }}
+                    placeholder="One verified bullet per line..."
+                    className="w-full p-2 text-xs bg-surface border border-borderSubtle rounded"
+                  />
+                </Card>
+              ))}
             </div>
 
-            {experiences.map((exp, idx) => (
-              <Card key={idx} className="p-3 bg-canvas/50 space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <input
-                    value={exp.company}
-                    onChange={(e) => {
-                      const next = [...experiences];
-                      next[idx] = { ...next[idx], company: e.target.value };
-                      setExperiences(next);
-                    }}
-                    placeholder="Company"
-                    className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                  />
-                  <input
-                    value={exp.title}
-                    onChange={(e) => {
-                      const next = [...experiences];
-                      next[idx] = { ...next[idx], title: e.target.value };
-                      setExperiences(next);
-                    }}
-                    placeholder="Title"
-                    className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                  />
-                  <input
-                    value={exp.dates}
-                    onChange={(e) => {
-                      const next = [...experiences];
-                      next[idx] = { ...next[idx], dates: e.target.value };
-                      setExperiences(next);
-                    }}
-                    placeholder="Dates (2022 - Present)"
-                    className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                  />
-                  <input
-                    value={exp.location || ""}
-                    onChange={(e) => {
-                      const next = [...experiences];
-                      next[idx] = { ...next[idx], location: e.target.value };
-                      setExperiences(next);
-                    }}
-                    placeholder="Location"
-                    className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                  />
-                </div>
-                <textarea
-                  rows={3}
-                  value={(exp.bullets || []).join("\n")}
-                  onChange={(e) => {
-                    const next = [...experiences];
-                    next[idx] = { ...next[idx], bullets: e.target.value.split("\n") };
-                    setExperiences(next);
-                  }}
-                  placeholder="One verified bullet per line..."
-                  className="w-full p-2 text-xs bg-surface border border-borderSubtle rounded"
-                />
-              </Card>
-            ))}
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            {saveProfileMut.isSuccess && (
-              <span className="text-xs text-statusLive">Profile saved.</span>
-            )}
-            <Button onClick={() => saveProfileMut.mutate()} disabled={saveProfileMut.isPending}>
-              Save Profile
-            </Button>
-          </div>
-        </Card>
+            <div className="flex items-center justify-between pt-2">
+              {saveProfileMut.isSuccess && (
+                <span className="text-xs text-statusLive">Profile saved.</span>
+              )}
+              <Button pill onClick={() => saveProfileMut.mutate()} disabled={saveProfileMut.isPending}>
+                Save Profile
+              </Button>
+            </div>
+          </Card>
+        </div>
       )}
 
       {tab === "tailor" && (
@@ -463,7 +622,7 @@ export function StudioPage() {
                 data-testid="tailor-resume-btn"
                 onClick={() => tailorMut.mutate()}
                 disabled={tailorMut.isPending || isSparseProfile}
-                className="shrink-0"
+                className="shrink-0 h-12"
               >
                 <FileCode2 className="w-4 h-4" />
                 {tailorMut.isPending
@@ -502,7 +661,6 @@ export function StudioPage() {
             />
           ) : (
             <div className="space-y-4">
-              {/* Gate Verdict Banner */}
               <Card
                 data-testid="studio-verdict-banner"
                 className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -547,7 +705,6 @@ export function StudioPage() {
                 )}
               </Card>
 
-              {/* Card 1: What Changed For This Role */}
               <Card className="p-4 space-y-3" data-testid="studio-what-changed">
                 <h3 className="text-sm font-bold text-inkPrimary">What Changed For This Role</h3>
                 {skillsPromoted.length > 0 && (
@@ -586,7 +743,6 @@ export function StudioPage() {
                 </Card>
               )}
 
-              {/* Result Sub-tabs: Changes | Full Preview | PDF */}
               <PillTrack
                 size="sm"
                 value={resultTab}
@@ -786,6 +942,43 @@ export function StudioPage() {
                 </Card>
               ))
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Inline Uploaded Resume PDF Viewer Modal */}
+      {viewPdfModal && uploadedResume?.has_file && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setViewPdfModal(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90dvh] rounded-[24px] bg-surface border border-borderSubtle shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-borderSubtle flex items-center justify-between gap-2">
+              <p className="text-sm font-bold text-inkPrimary truncate">{uploadedResume.filename}</p>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="/api/v1/profile/resume-file?download=true"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-borderSubtle hover:bg-subtle"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download
+                </a>
+                <button type="button" onClick={() => setViewPdfModal(false)} aria-label="Close" className="p-1.5 rounded-full hover:bg-subtle">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              {uploadedResume.mime === "application/pdf" ? (
+                <PdfPreviewCanvas pdfUrl="/api/v1/profile/resume-file" />
+              ) : (
+                <p className="text-sm text-inkSecondary text-center py-10">
+                  Preview unavailable for DOCX files. Click <strong>Download</strong> above to view.
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}

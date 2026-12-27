@@ -19,7 +19,7 @@ _CITY_ALIASES: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("uae", "ad", "abu_dhabi", ("abu dhabi", "sharjah", "uae", "united arab emirates")),
     ("saudi", "ry", "riyadh", ("riyadh", "jeddah", "saudi arabia", "saudi", "ksa")),
     ("qatar", "dh", "doha", ("doha", "qatar")),
-    ("uk", "ldn", "london", ("london", "manchester", "edinburgh", "cambridge", "bristol", "oxford", "united kingdom", "great britain")),
+    ("uk", "ldn", "london", ("london", "manchester", "edinburgh", "cambridge, uk", "bristol", "oxford", "united kingdom", "great britain")),
     ("germany", "de", "munich", ("munich", "muenchen", "münchen", "stuttgart", "berlin", "hamburg", "frankfurt", "karlsruhe", "wolfsburg", "ingolstadt", "germany")),
     ("sweden", "se", "gothenburg", ("gothenburg", "stockholm", "sweden")),
     ("netherlands", "nl", "amsterdam", ("amsterdam", "eindhoven", "netherlands")),
@@ -62,7 +62,7 @@ _STATE_CODE_RE = [
     (re.compile(r"\btn\s*,?\s*india\b", re.I), ("india", "tn", "chennai")),
     (re.compile(r"\bdl\s*,?\s*india\b|\bhr\s*,?\s*india\b|\bup\s*,?\s*india\b", re.I), ("india", "ncr", "delhi_ncr")),
     (re.compile(r"\bkl\s*,?\s*india\b", re.I), ("india", "kl", "kochi")),
-    (re.compile(r"\b,\s*(?:ca|ny|tx|wa|ma|mi|nj|il|fl|ga|nc|co|va|oh|pa)\b"), ("usa", "", "")),
+    (re.compile(r",\s*(?:al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy)\b", re.I), ("usa", "", "")),
 ]
 
 _STAFFING_PATTERNS = re.compile(
@@ -146,12 +146,17 @@ def locations_compatible(
     status in {"exact_city", "same_region", "same_country", "remote", "mismatch", "unknown"}.
     """
     user_blob = ", ".join(str(x).strip() for x in (user_locations or []) if str(x).strip())
-    job_blob = ", ".join(x for x in [job_location_raw or "", job_location_country or ""] if x.strip())
     u = parse_location_tokens(user_blob)
-    j = parse_location_tokens(job_blob)
+    raw_toks = parse_location_tokens(job_location_raw or "")
+    # Trust explicit city/state in location_raw over noisy scraped location_country (e.g. "Boston, MA" vs "India")
+    if raw_toks.countries:
+        j = raw_toks
+    else:
+        job_blob = ", ".join(x for x in [job_location_raw or "", job_location_country or ""] if x.strip())
+        j = parse_location_tokens(job_blob)
     job_is_remote = (job_work_mode or "").lower() == "remote" or j.is_remote
 
-    if not user_blob:
+    if not user_blob or (not u.countries and not u.cities and not u.regions and not u.is_remote):
         return ("remote", 0.70, "Remote") if job_is_remote else ("unknown", 0.40, job_location_raw or "Flexible")
 
     # Region/city exact match (e.g. "Bengaluru" <-> "KA, India" / "India-Bengaluru" / "Bangalore")

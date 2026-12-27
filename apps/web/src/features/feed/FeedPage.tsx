@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { CanonicalJobDTO } from "../../api/types";
@@ -51,6 +51,7 @@ export function FeedPage() {
     else if (!trackParam) setTab("best");
   }, [trackParam]);
 
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
   const queryParams = {
     q: q || undefined,
     fresh_2h: tab === "new",
@@ -60,13 +61,60 @@ export function FeedPage() {
     location: locationFilter || undefined,
     min_match: minMatch ? Number(minMatch) : undefined,
     sort: tab === "new" ? "newest" : sortBy,
-    limit: 30,
+    limit: 20,
   };
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["jobs", queryParams],
-    queryFn: () => api.listJobs(queryParams),
+  const {
+    data: infiniteData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
+    queryKey: ["jobs", "infinite", queryParams],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.listJobs({ ...queryParams, offset: pageParam }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_offset !== null && lastPage.next_offset !== undefined
+        ? lastPage.next_offset
+        : lastPage.offset + lastPage.items.length < lastPage.total
+        ? lastPage.offset + lastPage.items.length
+        : undefined,
   });
+
+  const data = useMemo(() => {
+    if (!infiniteData) return undefined;
+    const seen = new Set<string>();
+    const items: CanonicalJobDTO[] = [];
+    for (const pg of infiniteData.pages) {
+      for (const j of pg.items) {
+        if (!seen.has(j.id)) {
+          seen.add(j.id);
+          items.push(j);
+        }
+      }
+    }
+    const last = infiniteData.pages[infiniteData.pages.length - 1];
+    return { items, total: last?.total ?? items.length };
+  }, [infiniteData]);
+
+  useEffect(() => {
+    if (!hasNextPage || isFetchingNextPage || !sentinelRef.current) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage();
+        }
+      },
+      { rootMargin: "240px" }
+    );
+    io.observe(sentinelRef.current);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, data?.items.length]);
 
   const { data: discoverStatus } = useQuery({
     queryKey: ["discover-status"],
@@ -202,15 +250,7 @@ export function FeedPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header Row */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h1 className="text-xl font-bold text-inkPrimary">Jobs</h1>
-          <span className="px-2.5 py-0.5 rounded-full bg-subtle font-mono tabular-nums text-xs text-inkSecondary">
-            {data?.total ?? 0}
-          </span>
-        </div>
-      </div>
+      {/* Compact Match Count Pill (redundant Jobs h1 removed) */}
 
       {/* Single-Row Search + Filters Trigger (Hick's Law, 48px touch targets) */}
       <div className="space-y-2">
@@ -359,6 +399,9 @@ export function FeedPage() {
         />
       ) : (
         <div className="space-y-2">
+          <p className="text-xs text-inkSecondary font-mono tabular-nums px-1" data-testid="feed-showing-count">
+            Showing {data.items.length} of {data.total} matches
+          </p>
           {data.items.map((job) => (
             <JobCard
               key={job.id}
@@ -370,6 +413,21 @@ export function FeedPage() {
               saving={toggleSaveMut.isPending && toggleSaveMut.variables?.id === job.id}
             />
           ))}
+          <div ref={sentinelRef} className="pt-2 flex flex-col items-center gap-2">
+            {isFetchingNextPage && (
+              <div className="w-full h-24 rounded-2xl bg-surface border border-borderSubtle animate-pulse" />
+            )}
+            {hasNextPage && !isFetchingNextPage && (
+              <Button
+                variant="secondary"
+                pill
+                data-testid="feed-load-more-btn"
+                onClick={() => fetchNextPage()}
+              >
+                Load More ({data.total - data.items.length} left)
+              </Button>
+            )}
+          </div>
         </div>
       )}
 

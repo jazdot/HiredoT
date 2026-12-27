@@ -90,14 +90,14 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: "Enter HiredoT" }).click();
 
     // 3. Bento Home + Floating Left Dock
-    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
     await expect(page.getByText("Top Matches")).toBeVisible();
     await expect(page.getByTestId("desktop-dock")).toBeVisible();
     await assertNoBrokenImages(page);
 
     // 4. Jobs Track Switcher + Compact JIT Sheet + Add Job + Live Fit Breakdown
     await page.getByTestId("desktop-dock").getByRole("link", { name: "Jobs" }).click();
-    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
+    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
     await expect(page.getByTestId("jit-banner-feed_comp")).toBeVisible();
     await page.getByTestId("jit-setup-btn-feed_comp").click();
     await expect(page.getByTestId("jit-sheet-feed_comp")).toBeVisible();
@@ -125,7 +125,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     // Fit Breakdown Drawer + JIT eval_rules pill + live Fit Check + Answers
     await page.getByTestId("job-card").first().click();
     await expect(page.getByTestId("jit-banner-eval_rules")).toBeVisible();
-    await page.locator("div.max-w-2xl").getByRole("button", { name: "Check Fit" }).click();
+    await page.getByTestId("check-fit-btn").click();
     await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible({ timeout: 240000 });
     await page.getByRole("button", { name: "Trust Check", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Trust Check" })).toBeVisible();
@@ -142,7 +142,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: "Table" }).click();
     await expect(page.locator("table")).toBeVisible();
 
-    await page.getByTestId("desktop-dock").getByRole("link", { name: "Resume" }).click();
+    await page.getByTestId("desktop-dock").getByRole("link", { name: "Profile" }).click();
     await expect(page.getByTestId("jit-banner-studio_proof")).toBeVisible();
     await page.getByRole("button", { name: "Your Profile" }).click();
     await page.getByRole("button", { name: "Add Role" }).click();
@@ -186,7 +186,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: /Runner & Logs/i }).click();
     await expect(page.getByText("Watchlist Scanner")).toBeVisible();
 
-    await page.getByLabel("Account menu").click();
+    await page.getByTestId("menu-drawer-button").click();
     await page.getByRole("button", { name: "Sign Out" }).click();
     await expect(page).toHaveURL(/\/login/);
     await expect(page.locator("body")).not.toContainText("Access Key");
@@ -250,19 +250,19 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
 
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
     await page.getByTestId("skip-onboarding-btn").click();
-    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
     await expect(page.getByTestId("mobile-bottom-nav")).toBeVisible();
 
     const tabs = [
-      { label: "Home", heading: "Home" },
-      { label: "Jobs", heading: "Jobs" },
-      { label: "Applications", heading: "Applications" },
-      { label: "Resume", heading: "Resume" },
+      { label: "Home", check: () => expect(page.getByText("Top Matches")).toBeVisible() },
+      { label: "Jobs", check: () => expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible() },
+      { label: "Applications", check: () => expect(page.getByTestId("jit-banner-pipeline_sync")).toBeVisible() },
+      { label: "Profile", check: () => expect(page.getByTestId("resume-upload-dropzone")).toBeVisible() },
     ];
 
     for (const tab of tabs) {
       await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: tab.label }).click();
-      await expect(page.getByRole("heading", { name: tab.heading, exact: true })).toBeVisible();
+      await tab.check();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       expect(overflow, `Mobile overflow detected at ${tab.label}`).toBe(false);
     }
@@ -272,9 +272,8 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await expect(async () => {
       expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(14, 15, 18)");
     }).toPass();
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("button", { name: "Insights" }).click();
-    await expect(page.getByRole("heading", { name: "Insights", exact: true })).toBeVisible();
+    await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: "Insights" }).click();
+    await expect(page.getByText("AI Calls Logged")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
     await assertNoBrokenImages(page);
     expect(errors).toEqual([]);

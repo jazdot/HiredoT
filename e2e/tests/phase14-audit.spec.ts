@@ -115,7 +115,7 @@ test.describe("Phase 14 — Auth Overhaul, Logo Proportions, Plain-Language UX &
 
     await expect(page.getByTestId("onboarding-flow")).toBeVisible();
     await page.getByTestId("skip-onboarding-btn").click();
-    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+    await expect(page.getByText("Top Matches")).toBeVisible();
 
     // 3. Locked 64px header & standard logo sizing on Desktop 1440px
     const header = page.getByTestId("app-header");
@@ -128,7 +128,7 @@ test.describe("Phase 14 — Auth Overhaul, Logo Proportions, Plain-Language UX &
       .getByTestId("desktop-dock")
       .locator("a")
       .evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
-    expect(dockLabels).toEqual(["Home", "Jobs", "Applications", "Resume", "Network", "Insights", "Settings"]);
+    expect(dockLabels).toEqual(["Home", "Jobs", "Applications", "Insights", "Profile", "Network", "Settings"]);
 
     // 4. Plain-language & progressive disclosure across routes + app perf
     for (const route of ["/cockpit", "/feed", "/studio", "/settings"]) {
@@ -190,7 +190,7 @@ test.describe("Phase 14 — Auth Overhaul, Logo Proportions, Plain-Language UX &
     const goneResp = await page.request.post("/api/v1/auth/code-login", { data: { code: "any" } });
     expect(goneResp.status()).toBe(410);
 
-    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("menu-drawer-button").click();
     await page.getByTestId("account-signout-button").click();
     await expect(page).toHaveURL(/\/login/);
 

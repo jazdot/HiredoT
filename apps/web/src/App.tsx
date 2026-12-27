@@ -165,6 +165,7 @@ function AppRoutes() {
             <Route path="/share-capture" element={<ShareCapturePage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
             <Route path="/studio" element={<StudioPage />} />
+            <Route path="/profile" element={<StudioPage />} />
             <Route path="/crm" element={<CrmPage />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
             <Route path="*" element={<Navigate to="/cockpit" replace />} />

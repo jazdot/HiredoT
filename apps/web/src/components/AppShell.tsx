@@ -3,72 +3,68 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
-  Bell,
   Briefcase,
   Building2,
-  ChevronDown,
   Command,
   Compass,
-  FileText,
   KanbanSquare,
-  LogOut,
   Menu,
   Moon,
   Plus,
   Settings,
   ShieldCheck,
   Sun,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
+import { ApplyConfirmationManager } from "./ApplyConfirmationManager";
 import { CommandPalette } from "./CommandPalette";
 import { HiredoTLogo } from "./HiredoTLogo";
+import { PushOverDrawer } from "./PushOverDrawer";
 import { Button, cn } from "./ui";
 
 interface NavItem {
   to: string;
   label: string;
+  shortLabel?: string;
   icon: React.FC<{ className?: string }>;
 }
 
-const CANDIDATE_PRIMARY: NavItem[] = [
+const CANDIDATE_DOCK: NavItem[] = [
   { to: "/cockpit", label: "Home", icon: Compass },
   { to: "/feed", label: "Jobs", icon: Briefcase },
-  { to: "/pipeline", label: "Applications", icon: KanbanSquare },
-  { to: "/studio", label: "Resume", icon: FileText },
-  { to: "/crm", label: "Network", icon: Building2 },
+  { to: "/pipeline", label: "Applications", shortLabel: "Apps", icon: KanbanSquare },
+  { to: "/analytics", label: "Insights", icon: BarChart3 },
+  { to: "/studio", label: "Profile", icon: UserRound },
 ];
 
-const CANDIDATE_SECONDARY: NavItem[] = [
-  { to: "/analytics", label: "Insights", icon: BarChart3 },
+const CANDIDATE_DESKTOP_SECONDARY: NavItem[] = [
+  { to: "/crm", label: "Network", icon: Building2 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
-const EMPLOYER_PRIMARY: NavItem[] = [
+const EMPLOYER_DOCK: NavItem[] = [
   { to: "/employer/cockpit", label: "Home", icon: Compass },
   { to: "/employer/roles", label: "Roles", icon: Briefcase },
-  { to: "/employer/applicants", label: "Applicants", icon: Users },
+  { to: "/employer/applicants", label: "Applicants", shortLabel: "Queue", icon: Users },
   { to: "/employer/company", label: "Company", icon: Building2 },
-];
-
-const EMPLOYER_SECONDARY: NavItem[] = [
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function AppShell() {
-  const { user, logout, adminViewMode, setAdminViewMode, workspaceRole } = useAuth();
+  const { user, workspaceRole } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
 
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [alertsExpanded, setAlertsExpanded] = useState(false);
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [hoveredTip, setHoveredTip] = useState<string | null>(null);
   const [addJobOpen, setAddJobOpen] = useState(false);
 
@@ -82,9 +78,9 @@ export function AppShell() {
   const isAdmin = user?.role === "admin";
   const homePath = isEmployer ? "/employer/cockpit" : "/cockpit";
 
-  const primaryItems = isEmployer ? EMPLOYER_PRIMARY : CANDIDATE_PRIMARY;
-  const secondaryItems: NavItem[] = [
-    ...(isEmployer ? EMPLOYER_SECONDARY : CANDIDATE_SECONDARY),
+  const dockItems = isEmployer ? EMPLOYER_DOCK : CANDIDATE_DOCK;
+  const desktopSecondary: NavItem[] = [
+    ...(isEmployer ? [] : CANDIDATE_DESKTOP_SECONDARY),
     ...(isAdmin ? [{ to: "/admin", label: "Admin", icon: ShieldCheck }] : []),
   ];
 
@@ -95,12 +91,15 @@ export function AppShell() {
     refetchInterval: 45000,
   });
 
-  const unreadCount = isEmployer ? 0 : notifications.filter((n) => !n.read_at).length;
-
-  const markReadMut = useMutation({
-    mutationFn: (id: string) => api.markNotificationRead(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }),
+  const { data: pendingIntents = [] } = useQuery({
+    queryKey: ["pending-apply-intents"],
+    queryFn: api.listPendingIntents,
+    enabled: Boolean(user && !isEmployer),
+    refetchInterval: 60000,
   });
+
+  const unreadCount = isEmployer ? 0 : notifications.filter((n) => !n.read_at).length;
+  const pendingCount = isEmployer ? 0 : pendingIntents.length;
 
   const captureMut = useMutation({
     mutationFn: () =>
@@ -126,6 +125,13 @@ export function AppShell() {
   });
 
   useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 6);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -138,35 +144,30 @@ export function AppShell() {
 
   useEffect(() => {
     setHoveredTip(null);
-    setAccountOpen(false);
-    setAlertsExpanded(false);
-    setMobileMoreOpen(false);
+    setDrawerOpen(false);
   }, [location.pathname, workspaceRole]);
 
-  const initials = (user?.full_name || user?.email || "H")
-    .split(/\s+/)
-    .map((p) => p[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-
-  const mobileTabs = isEmployer
-    ? isAdmin
-      ? EMPLOYER_PRIMARY.slice(0, 4)
-      : [...EMPLOYER_PRIMARY, { to: "/settings", label: "Settings", icon: Settings }]
-    : CANDIDATE_PRIMARY.slice(0, 4);
-
-  const handleWorkspaceSwitch = (nextMode: "candidate" | "employer") => {
-    setAdminViewMode(nextMode);
-    setAccountOpen(false);
-    navigate(nextMode === "employer" ? "/employer/cockpit" : "/cockpit");
-  };
+  const leftItems = dockItems.slice(0, 2);
+  const centerItem = dockItems[2];
+  const rightItems = dockItems.slice(3, 5);
 
   return (
-    <div className="min-h-screen bg-canvas text-inkPrimary">
+    <PushOverDrawer
+      open={drawerOpen}
+      onClose={() => setDrawerOpen(false)}
+      onOpenAddJob={() => setAddJobOpen(true)}
+      unreadCount={unreadCount}
+    >
+      {/* Scroll-aware borderless header at scrollY <= 6, frosted glass on scroll */}
       <header
         data-testid="app-header"
-        className="fixed top-0 inset-x-0 z-40 h-16 bg-canvas/85 backdrop-blur-md border-b border-borderSubtle"
+        data-scrolled={scrolled ? "true" : "false"}
+        className={cn(
+          "fixed top-0 inset-x-0 z-40 h-16 transition-[background-color,border-color,box-shadow] duration-200",
+          scrolled
+            ? "bg-canvas/85 backdrop-blur-md border-b border-borderSubtle/80 shadow-[0_1px_12px_rgba(24,24,27,0.05)]"
+            : "bg-canvas border-b border-transparent shadow-none"
+        )}
       >
         <div className="h-full px-3 sm:px-5 flex items-center justify-between gap-3">
           <Link to={homePath} className="inline-flex items-center shrink-0">
@@ -189,13 +190,13 @@ export function AppShell() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 relative">
+          <div className="flex items-center gap-2 shrink-0">
             {isEmployer ? (
               <Button
                 size="sm"
                 pill
                 onClick={() => navigate("/employer/roles?compose=1")}
-                className="hidden sm:inline-flex whitespace-nowrap"
+                className="hidden md:inline-flex whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" /> Post Role
               </Button>
@@ -204,7 +205,7 @@ export function AppShell() {
                 size="sm"
                 pill
                 onClick={() => setAddJobOpen(true)}
-                className="hidden sm:inline-flex whitespace-nowrap"
+                className="hidden md:inline-flex whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" /> Add Job
               </Button>
@@ -221,166 +222,31 @@ export function AppShell() {
 
             <button
               type="button"
-              data-testid="account-menu-button"
-              aria-label="Account menu"
-              onClick={() => setAccountOpen((v) => !v)}
-              aria-expanded={accountOpen}
-              className="dotrade-press h-9 pl-1.5 pr-2.5 rounded-full border border-borderSubtle bg-surface hover:border-borderStrong inline-flex items-center gap-2 text-xs relative"
+              data-testid="menu-drawer-button"
+              aria-label="Open menu"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((v) => !v)}
+              className="dotrade-press w-10 h-10 rounded-full border border-borderSubtle bg-surface hover:border-borderStrong text-inkPrimary flex items-center justify-center relative"
             >
-              <span className="w-6 h-6 rounded-full bg-inkPrimary text-canvas font-mono font-bold text-[10px] flex items-center justify-center">
-                {initials}
-              </span>
+              <Menu className="w-4 h-4" />
               {unreadCount > 0 && (
-                <span className="w-2 h-2 rounded-full bg-gold" aria-label={`${unreadCount} unread alerts`} />
+                <span
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-gold"
+                  aria-label={`${unreadCount} unread alerts`}
+                />
               )}
-              <ChevronDown className="w-3.5 h-3.5 text-inkMuted" />
             </button>
-
-            {accountOpen && (
-              <div
-                data-testid="account-menu-popover"
-                className="absolute right-0 top-12 w-72 rounded-[20px] bg-surface border border-borderSubtle shadow-xl p-2 space-y-1.5 z-50"
-              >
-                <div className="px-2.5 py-2 border-b border-borderSubtle">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-inkPrimary truncate">{user?.full_name}</p>
-                    {user?.role === "admin" && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-goldSoft text-[#7A5714] dark:text-gold font-mono text-[10px] font-semibold uppercase">
-                        Admin
-                      </span>
-                    )}
-                    {user?.role === "employer" && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-subtle text-inkSecondary font-mono text-[10px] uppercase">
-                        Employer
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] font-mono text-inkMuted truncate mt-0.5">{user?.email}</p>
-                </div>
-
-                {isAdmin && (
-                  <div className="px-2 py-1.5 space-y-1.5 border-b border-borderSubtle">
-                    <div className="grid grid-cols-2 p-0.5 rounded-full bg-subtle border border-borderSubtle">
-                      <button
-                        type="button"
-                        data-testid="admin-view-candidate"
-                        onClick={() => handleWorkspaceSwitch("candidate")}
-                        className={cn(
-                          "py-1 px-2 rounded-full text-[11px] font-medium transition-colors",
-                          adminViewMode === "candidate" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary"
-                        )}
-                      >
-                        Candidate
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="admin-view-employer"
-                        onClick={() => handleWorkspaceSwitch("employer")}
-                        className={cn(
-                          "py-1 px-2 rounded-full text-[11px] font-medium transition-colors",
-                          adminViewMode === "employer" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary"
-                        )}
-                      >
-                        Employer
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="nav-admin-console"
-                      onClick={() => {
-                        setAccountOpen(false);
-                        navigate("/admin");
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium text-inkPrimary hover:bg-subtle transition-colors"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-gold" />
-                      Admin Console
-                    </button>
-                  </div>
-                )}
-
-                {!isEmployer && (
-                  <div className="border-b border-borderSubtle pb-1">
-                    <button
-                      type="button"
-                      onClick={() => setAlertsExpanded((v) => !v)}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium text-inkPrimary hover:bg-subtle transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <Bell className="w-3.5 h-3.5 text-inkMuted" /> Alerts
-                      </span>
-                      <span className="font-mono tabular-nums text-[11px] text-inkSecondary">
-                        {unreadCount > 0 ? `${unreadCount} unread` : notifications.length}
-                      </span>
-                    </button>
-                    {alertsExpanded && (
-                      <div className="mt-1 max-h-44 overflow-y-auto px-1 space-y-1">
-                        {notifications.length === 0 ? (
-                          <p className="text-[11px] text-inkMuted px-2 py-1.5">No alerts.</p>
-                        ) : (
-                          notifications.slice(0, 6).map((n) => (
-                            <div
-                              key={n.id}
-                              className="p-2 rounded-xl bg-canvas border border-borderSubtle text-[11px] flex items-start justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-medium text-inkPrimary truncate">{n.title}</p>
-                                <p className="text-inkSecondary line-clamp-2">{n.body}</p>
-                              </div>
-                              {!n.read_at && (
-                                <button
-                                  type="button"
-                                  onClick={() => markReadMut.mutate(n.id)}
-                                  className="text-[10px] font-mono text-gold shrink-0 hover:underline"
-                                >
-                                  Read
-                                </button>
-                              )}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    navigate("/settings");
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium text-inkPrimary hover:bg-subtle transition-colors"
-                >
-                  <Settings className="w-3.5 h-3.5 text-inkMuted" />
-                  Settings
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="account-signout-button"
-                  onClick={async () => {
-                    setAccountOpen(false);
-                    await logout();
-                    navigate("/login");
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium text-statusDanger hover:bg-statusDanger/10 transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
-                </button>
-              </div>
-            )}
           </div>
         </div>
       </header>
 
+      {/* Desktop Left Floating Vertical Dock (>= 768px) */}
       <aside
-        aria-label="Workspace navigation"
+        aria-label="Primary navigation"
         data-testid="desktop-dock"
-        className="hidden md:flex fixed left-3.5 top-[80px] z-30 w-[56px] flex-col items-center gap-1.5 py-2.5 px-1.5 rounded-[28px] bg-surface border border-borderSubtle shadow-[0_8px_28px_-12px_rgba(24,24,27,0.12)]"
+        className="hidden md:flex fixed left-4 top-1/2 -translate-y-1/2 z-30 flex-col items-center gap-1.5 p-2 rounded-[26px] bg-surface border border-borderSubtle shadow-[0_12px_36px_rgba(24,24,27,0.08)]"
       >
-        {primaryItems.map((item) => (
+        {dockItems.map((item) => (
           <div key={item.to} className="relative">
             <NavLink
               to={item.to}
@@ -390,14 +256,17 @@ export function AppShell() {
               onMouseLeave={() => setHoveredTip(null)}
               className={({ isActive }) =>
                 cn(
-                  "dotrade-press w-10 h-10 rounded-full flex items-center justify-center transition-colors",
-                  isActive
+                  "dotrade-press w-10 h-10 rounded-full flex items-center justify-center transition-colors relative",
+                  isActive || (item.to === "/studio" && location.pathname === "/profile")
                     ? "bg-inkPrimary text-canvas shadow-sm"
                     : "text-inkSecondary hover:bg-subtle hover:text-inkPrimary"
                 )
               }
             >
               <item.icon className="w-4 h-4" />
+              {item.to === "/pipeline" && pendingCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-gold" />
+              )}
             </NavLink>
             {hoveredTip === item.label && (
               <div className="pointer-events-none absolute left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-full bg-inkPrimary text-canvas text-[11px] font-medium whitespace-nowrap shadow-lg">
@@ -407,9 +276,9 @@ export function AppShell() {
           </div>
         ))}
 
-        <div className="w-6 h-px bg-borderSubtle my-0.5" />
+        {desktopSecondary.length > 0 && <div className="w-6 h-px bg-borderSubtle my-0.5" />}
 
-        {secondaryItems.map((item) => (
+        {desktopSecondary.map((item) => (
           <div key={item.to} className="relative">
             <NavLink
               to={item.to}
@@ -437,135 +306,119 @@ export function AppShell() {
         ))}
       </aside>
 
-      <main className="pt-16 pb-24 md:pb-10 md:pl-[82px] min-h-screen">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 pt-5">
+      <main className="pt-16 pb-28 md:pb-10 md:pl-[82px] min-h-screen">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 pt-4">
           <Outlet />
         </div>
       </main>
 
+      {/* Mobile U-Notch Pit Dock (< 768px): Home | Jobs | (Center Circular Apps FAB in SVG U-Cutout) | Insights | Profile */}
       <nav
         aria-label="Mobile navigation"
         data-testid="mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-borderSubtle bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-5 h-16">
-          {mobileTabs.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                cn(
-                  "flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium",
-                  isActive ? "text-inkPrimary font-semibold" : "text-inkMuted"
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <span
-                    className={cn(
-                      "px-2.5 py-1 rounded-full transition-colors",
-                      isActive ? "bg-inkPrimary text-canvas" : ""
-                    )}
-                  >
-                    <item.icon className="w-4 h-4" />
-                  </span>
-                  <span>{item.label}</span>
-                </>
-              )}
-            </NavLink>
-          ))}
-          {(!isEmployer || isAdmin) && (
-            <button
-              type="button"
-              onClick={() => setMobileMoreOpen(true)}
-              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-inkMuted"
-            >
-              <span className="px-2.5 py-1 rounded-full">
-                <Menu className="w-4 h-4" />
-              </span>
-              <span>More</span>
-            </button>
-          )}
-        </div>
-      </nav>
-
-      {mobileMoreOpen && (
-        <div
-          className="md:hidden fixed inset-0 z-50 bg-black/45 flex items-end"
-          onClick={() => setMobileMoreOpen(false)}
-        >
-          <div
-            className="w-full rounded-t-[24px] bg-surface border-t border-borderSubtle p-4 space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
+        <div className="relative w-full h-[68px] flex items-end pointer-events-auto">
+          {/* 3-piece distortion-free U-notch bar surface */}
+          <div className="flex-1 h-[64px] bg-surface border-t border-borderSubtle shadow-[0_-4px_20px_rgba(24,24,27,0.06)]" />
+          <svg
+            width="96"
+            height="64"
+            viewBox="0 0 96 64"
+            aria-hidden="true"
+            data-testid="u-notch-svg"
+            className="shrink-0 -mx-px block text-surface"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-borderSubtle">
-              <span className="text-xs font-semibold text-inkPrimary">More</span>
-              <button type="button" onClick={() => setMobileMoreOpen(false)} aria-label="Close">
-                <X className="w-4 h-4 text-inkMuted" />
-              </button>
+            <path
+              d="M0 0 H10 C18 0 21 3 24 11 C28 24 36 33 48 33 C60 33 68 24 72 11 C75 3 78 0 86 0 H96 V64 H0 Z"
+              fill="currentColor"
+            />
+            <path
+              d="M0 0.5 H10 C18 0.5 21 3.5 24 11.5 C28 24.5 36 33.5 48 33.5 C60 33.5 68 24.5 72 11.5 C75 3.5 78 0.5 86 0.5 H96"
+              fill="none"
+              stroke="var(--border-subtle)"
+              strokeWidth="1"
+            />
+          </svg>
+          <div className="flex-1 h-[64px] bg-surface border-t border-borderSubtle shadow-[0_-4px_20px_rgba(24,24,27,0.06)]" />
+
+          {/* Exact 5 nav slots overlaid smoothly */}
+          <div className="absolute inset-x-0 bottom-0 h-[64px] grid grid-cols-5 items-center">
+            {leftItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                data-testid={`mobile-nav-${item.label.toLowerCase()}`}
+                className={({ isActive }) =>
+                  cn(
+                    "flex flex-col items-center justify-center gap-0.5 h-full text-[10px] font-medium transition-colors",
+                    isActive ? "text-inkPrimary font-semibold" : "text-inkMuted"
+                  )
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <item.icon className={cn("w-5 h-5", isActive && "text-gold")} />
+                    <span>{item.label}</span>
+                  </>
+                )}
+              </NavLink>
+            ))}
+
+            {/* CENTER — Elevated Circular FAB inside SVG U-Cutout Pit */}
+            <div className="flex flex-col items-center justify-end h-full pb-1.5 relative">
+              <NavLink
+                to={centerItem.to}
+                aria-label={centerItem.label}
+                data-testid={`mobile-nav-${centerItem.label.toLowerCase()}`}
+                className={({ isActive }) =>
+                  cn(
+                    "dotrade-press absolute -top-7 left-1/2 -translate-x-1/2 w-14 h-14 rounded-full bg-inkPrimary text-canvas flex items-center justify-center shadow-[0_10px_28px_rgba(24,24,27,0.32)] transition-transform",
+                    isActive ? "ring-2 ring-gold ring-offset-2 ring-offset-canvas" : "ring-1 ring-borderSubtle"
+                  )
+                }
+              >
+                <centerItem.icon className="w-6 h-6" />
+                {centerItem.to === "/pipeline" && pendingCount > 0 && (
+                  <span
+                    data-testid="pending-apply-dot"
+                    className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-gold ring-2 ring-inkPrimary"
+                  />
+                )}
+              </NavLink>
+              <span className="text-[10px] font-medium text-inkSecondary leading-none">
+                {centerItem.shortLabel || centerItem.label}
+              </span>
             </div>
-            {!isEmployer && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigate("/crm")}
-                  className="w-full flex items-center gap-2.5 p-2.5 rounded-xl text-sm hover:bg-subtle text-left"
+
+            {rightItems.map((item) => {
+              const aliasActive = item.to === "/studio" && location.pathname === "/profile";
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  data-testid={`mobile-nav-${item.label.toLowerCase()}`}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex flex-col items-center justify-center gap-0.5 h-full text-[10px] font-medium transition-colors",
+                      isActive || aliasActive ? "text-inkPrimary font-semibold" : "text-inkMuted"
+                    )
+                  }
                 >
-                  <Building2 className="w-4 h-4 text-inkMuted" /> Network
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate("/analytics")}
-                  className="w-full flex items-center gap-2.5 p-2.5 rounded-xl text-sm hover:bg-subtle text-left"
-                >
-                  <BarChart3 className="w-4 h-4 text-inkMuted" /> Insights
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate("/settings")}
-              className="w-full flex items-center gap-2.5 p-2.5 rounded-xl text-sm hover:bg-subtle text-left"
-            >
-              <Settings className="w-4 h-4 text-inkMuted" /> Settings
-            </button>
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigate("/admin")}
-                  className="w-full flex items-center gap-2.5 p-2.5 rounded-xl text-sm hover:bg-subtle text-left"
-                >
-                  <ShieldCheck className="w-4 h-4 text-gold" /> Admin Console
-                </button>
-                <div className="grid grid-cols-2 p-1 rounded-full bg-subtle border border-borderSubtle">
-                  <button
-                    type="button"
-                    onClick={() => handleWorkspaceSwitch("candidate")}
-                    className={cn(
-                      "py-1.5 text-xs rounded-full font-medium",
-                      adminViewMode === "candidate" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary"
-                    )}
-                  >
-                    Candidate
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleWorkspaceSwitch("employer")}
-                    className={cn(
-                      "py-1.5 text-xs rounded-full font-medium",
-                      adminViewMode === "employer" ? "bg-surface text-inkPrimary shadow-sm" : "text-inkSecondary"
-                    )}
-                  >
-                    Employer
-                  </button>
-                </div>
-              </>
-            )}
+                  {({ isActive }) => (
+                    <>
+                      <item.icon className={cn("w-5 h-5", (isActive || aliasActive) && "text-gold")} />
+                      <span>{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
           </div>
         </div>
-      )}
+        {/* Safe-area floor fill below U-notch */}
+        <div className="h-[env(safe-area-inset-bottom)] bg-surface" />
+      </nav>
 
       {addJobOpen && !isEmployer && (
         <div
@@ -633,7 +486,8 @@ export function AppShell() {
         </div>
       )}
 
+      {!isEmployer && <ApplyConfirmationManager />}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-    </div>
+    </PushOverDrawer>
   );
 }

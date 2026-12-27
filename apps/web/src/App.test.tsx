@@ -387,7 +387,7 @@ describe("HiredoT Web App (Phase 12)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
+      expect(screen.getByText("Top Matches")).toBeInTheDocument();
     });
     expect(screen.getByText("Top Matches")).toBeInTheDocument();
     expect(screen.getByText("Matches")).toBeInTheDocument();

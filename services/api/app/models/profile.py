@@ -65,6 +65,29 @@ class CandidateProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     completed_jit_modules: Mapped[list] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
     )
+    # Phase 17 Persistent Resume Vault & LLM Discovery Plan
+    uploaded_resume_filename: Mapped[str | None] = mapped_column(String(255))
+    uploaded_resume_path: Mapped[str | None] = mapped_column(String(512))
+    uploaded_resume_mime: Mapped[str | None] = mapped_column(String(128))
+    uploaded_resume_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    uploaded_resume_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    uploaded_resume_text: Mapped[str | None] = mapped_column(Text)
+    discovery_plan_json: Mapped[dict | None] = mapped_column(JSONB)
+
+    @property
+    def uploaded_resume(self) -> dict:
+        has_file = bool(self.uploaded_resume_path and self.uploaded_resume_filename)
+        return {
+            "has_file": has_file,
+            "filename": self.uploaded_resume_filename if has_file else None,
+            "mime": self.uploaded_resume_mime if has_file else None,
+            "size_bytes": self.uploaded_resume_size_bytes if has_file else None,
+            "uploaded_at": (
+                self.uploaded_resume_uploaded_at.isoformat()
+                if has_file and self.uploaded_resume_uploaded_at
+                else None
+            ),
+        }
 
 
 class StarStory(Base, UUIDPrimaryKeyMixin, TimestampMixin):

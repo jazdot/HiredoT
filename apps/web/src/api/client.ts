@@ -28,6 +28,7 @@ import type {
   NotificationDTO,
   OnboardingStateDTO,
   ParsedResumeDraftDTO,
+  PendingApplyIntentDTO,
   RunnerLogsResponseDTO,
   SavedSearchDTO,
   StarStoryDTO,
@@ -591,6 +592,51 @@ export const api = {
     rawRequest<EmployerApplicantDTO>(`/api/v1/employer/applicants/${applicationId}`, {
       method: "PATCH",
       body: JSON.stringify({ stage }),
+    }),
+
+  // Phase 17 Resume Vault
+  uploadResumeFile: (file: File, asyncMode = false, autoApply = true) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return rawRequest<{
+      status: string;
+      uploaded_resume: { has_file: boolean; filename: string; mime: string; size_bytes: number; uploaded_at: string };
+      result?: ParsedResumeDraftDTO;
+      preview?: ParsedResumeDraftDTO;
+      merged_counts?: { experiences_count?: number; skills_count?: number; projects_count?: number };
+      task_id?: string;
+      poll_url?: string;
+    }>(`/api/v1/profile/resume-file?async_mode=${asyncMode}&auto_apply=${autoApply}`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+  deleteResumeFile: () =>
+    rawRequest<void>("/api/v1/profile/resume-file", { method: "DELETE" }),
+
+  // Phase 17 Post-Apply Intents & Feedback
+  recordApplyIntent: (canonicalJobId: string) =>
+    rawRequest<{ intent_id: string; canonical_job_id: string; status: string; clicked_at: string }>(
+      "/api/v1/applications/apply-intent",
+      { method: "POST", body: JSON.stringify({ canonical_job_id: canonicalJobId }) }
+    ),
+  listPendingIntents: () =>
+    rawRequest<PendingApplyIntentDTO[]>("/api/v1/applications/pending-intents"),
+  resolveApplyIntent: (
+    intentId: string,
+    body: { action: "applied" | "skip" | "dismiss"; feedback?: Record<string, unknown> }
+  ) =>
+    rawRequest<{ id: string; status: string; application_id?: string; stage?: string }>(
+      `/api/v1/applications/apply-intent/${intentId}/resolve`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  addApplicationFeedback: (
+    applicationId: string,
+    body: { feedback_tags?: string[]; note?: string; outcome_reason?: string }
+  ) =>
+    rawRequest<ApplicationDTO>(`/api/v1/applications/${applicationId}/feedback`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
     }),
 
   // Export/Import

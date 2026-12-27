@@ -35,13 +35,13 @@ test.describe("Phase 16 — Streaming Check Fit, Diff Studio, Clean Network & Ze
     await page.getByTestId("skip-onboarding-btn").click();
 
     // 1. Zero sparkles on Home
-    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText("Top Matches")).toBeVisible({ timeout: 15000 });
     expect(await page.locator("svg.lucide-sparkles").count()).toBe(0);
     expect(await page.locator("body").innerText()).not.toContain("✨");
 
     // 2. Jobs Feed + Open Evaluation Drawer: unwrapped title, zero Thorough mode, single Fit Card
     await page.goto("/feed");
-    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
+    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
     expect(await page.locator("svg.lucide-sparkles").count()).toBe(0);
 
     const firstCard = page.getByTestId("job-card").first();
@@ -69,6 +69,7 @@ test.describe("Phase 16 — Streaming Check Fit, Diff Studio, Clean Network & Ze
 
     // 4. Resume (/studio): sparse-profile guard shown before experiences added
     await page.goto("/studio");
+    await page.getByRole("button", { name: "Tailor Resume" }).click();
     await expect(page.getByTestId("sparse-profile-guard")).toBeVisible();
     expect(await page.locator("svg.lucide-sparkles").count()).toBe(0);
 

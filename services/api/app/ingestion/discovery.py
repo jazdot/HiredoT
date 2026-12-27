@@ -21,6 +21,7 @@ from app.ingestion.ats_bridge_client import AtsBridgeClient
 from app.ingestion.deduplicator import IncomingJobPayload, upsert_canonical_job
 from app.ingestion.domain_ats_registry import get_direct_ats_scan_targets
 from app.ingestion.jobspy_adapter import ScrapeRequest, run_jobspy_ingestion
+from app.ingestion.discovery_planner import build_resume_discovery_plan
 from app.ingestion.role_taxonomy import cluster_cache_key, detect_domain_bucket, expand_role_queries
 from app.models.jobs import CanonicalJob
 from app.models.profile import CandidateProfile
@@ -300,19 +301,29 @@ async def discover_for_user_profile(
     if not profile:
         return DiscoverySummary()
 
-    bucket = detect_domain_bucket(
+    plan = await build_resume_discovery_plan(
+        db,
+        user_id=user_id,
+        profile=profile,
+        force=force,
+        allow_llm=(scrape_fn is None),
+    )
+    bucket = plan.get("bucket") or detect_domain_bucket(
         getattr(profile, "domain", None),
         profile.target_roles,
         profile.skills_json,
         profile.headline,
     )
-    cluster_slug, queries = expand_role_queries(
-        domain=getattr(profile, "domain", None),
-        target_roles=profile.target_roles,
-        skills=profile.skills_json,
-        headline=profile.headline,
-        max_queries=5,
-    )
+    cluster_slug = plan.get("cluster_slug") or bucket
+    queries = list(plan.get("search_queries") or [])[:5]
+    if not queries:
+        cluster_slug, queries = expand_role_queries(
+            domain=getattr(profile, "domain", None),
+            target_roles=profile.target_roles,
+            skills=profile.skills_json,
+            headline=profile.headline,
+            max_queries=5,
+        )
 
     primary_loc = ""
     for loc in (profile.target_locations or []):
@@ -320,6 +331,13 @@ async def discover_for_user_profile(
         if lc and lc.lower() != "remote":
             primary_loc = lc
             break
+    if not primary_loc:
+        primary_loc = (
+            plan.get("inferred_home_city")
+            or str((getattr(profile, "contact_links_json", None) or {}).get("city") or "").strip()
+            or plan.get("inferred_home_country")
+            or ""
+        )
     is_remote = True if (not primary_loc and any(str(w).lower() == "remote" for w in (profile.work_modes or []))) else None
 
     if profile.profile_embedding is None:
