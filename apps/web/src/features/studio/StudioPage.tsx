@@ -71,6 +71,10 @@ export function StudioPage() {
   const [yearsExp, setYearsExp] = useState("5");
   const [skillsText, setSkillsText] = useState("");
   const [experiences, setExperiences] = useState<ExperienceItemDTO[]>([]);
+  const [targetLocationsText, setTargetLocationsText] = useState("");
+  const [workModes, setWorkModes] = useState<string[]>([]);
+  const [projectsList, setProjectsList] = useState<Array<{ name: string; description?: string }>>([]);
+  const [educationList, setEducationList] = useState<Array<{ degree?: string; institution?: string; dates?: string }>>([]);
 
   // STAR Story state
   const [storyTitle, setStoryTitle] = useState("");
@@ -116,6 +120,10 @@ export function StudioPage() {
         ? profile.experiences_json
         : [{ company: "", location: "", title: "", dates: "", bullets: [""] }]
     );
+    setTargetLocationsText((profile.target_locations || []).join(", "));
+    setWorkModes(profile.work_modes || []);
+    setProjectsList(profile.projects_json || []);
+    setEducationList(profile.education_json || []);
   }, [profile]);
 
   useEffect(() => {
@@ -139,7 +147,10 @@ export function StudioPage() {
       await qc.invalidateQueries({ queryKey: ["onboarding-state"] });
       await qc.invalidateQueries({ queryKey: ["jobs"] });
       const c = resp.merged_counts || {};
-      const msg = `Extracted ${c.experiences_count ?? 0} roles, ${c.skills_count ?? 0} skills & ${c.projects_count ?? 0} projects — profile & feed refreshed!`;
+      const nRoles = c.experiences_count ?? 0;
+      const nSkills = c.skills_count ?? 0;
+      const nProjs = c.projects_count ?? 0;
+      const msg = `Synced ${nRoles} ${nRoles === 1 ? "role" : "roles"}, ${nSkills} ${nSkills === 1 ? "skill" : "skills"} & ${nProjs} ${nProjs === 1 ? "project" : "projects"}`;
       setUploadState({ active: true, step: 4, elapsedMs: Date.now() - started, filename: file.name, summary: msg, error: null });
     } catch (err) {
       setUploadState({
@@ -196,8 +207,19 @@ export function StudioPage() {
           .map((s) => s.trim())
           .filter(Boolean),
         experiences_json: experiences.filter((e) => e.company.trim() || e.title.trim()),
+        target_locations: targetLocationsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        work_modes: workModes,
+        projects_json: projectsList.filter((p) => (p.name || "").trim()),
+        education_json: educationList.filter((ed) => (ed.degree || "").trim() || (ed.institution || "").trim()),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["profile"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["profile"] });
+      qc.invalidateQueries({ queryKey: ["onboarding-state"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
   });
 
   const tailorMut = useMutation({
@@ -259,7 +281,7 @@ export function StudioPage() {
   const bulletDiffs = diff?.bullet_diffs || [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28 md:pb-10">
       <div className="flex items-center justify-between gap-3">
         <PillTrack
           size="sm"
@@ -309,31 +331,33 @@ export function StudioPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <Button
                   size="sm"
                   variant="secondary"
                   pill
-                  className="h-11"
+                  className="h-11 whitespace-nowrap"
                   data-testid="view-uploaded-resume-btn"
                   onClick={() => setViewPdfModal(true)}
                 >
-                  <Eye className="w-4 h-4" /> View PDF
+                  <Eye className="w-4 h-4 shrink-0" /> View PDF
                 </Button>
                 <Button
                   size="sm"
                   pill
-                  className="h-11"
+                  className="h-11 whitespace-nowrap"
                   data-testid="replace-uploaded-resume-btn"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <RefreshCw className="w-4 h-4" /> Replace Resume
+                  <RefreshCw className="w-4 h-4 shrink-0" /> Replace
                 </Button>
                 <a
                   href="/api/v1/profile/resume-file?download=true"
-                  className="inline-flex items-center justify-center gap-1.5 h-11 px-3 rounded-full text-xs font-medium text-inkSecondary hover:text-inkPrimary hover:bg-subtle"
+                  title="Download uploaded resume"
+                  aria-label="Download uploaded resume"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full border border-borderSubtle text-inkSecondary hover:text-inkPrimary hover:bg-subtle shrink-0"
                 >
-                  <Download className="w-4 h-4" /> Download
+                  <Download className="w-4 h-4" />
                 </a>
               </div>
             </Card>
@@ -507,60 +531,223 @@ export function StudioPage() {
               </div>
 
               {experiences.map((exp, idx) => (
-                <Card key={idx} className="p-3 bg-canvas/50 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                    <input
-                      value={exp.company}
+                <Card key={idx} className="p-3 bg-canvas/50 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Company</label>
+                      <input
+                        value={exp.company}
+                        onChange={(e) => {
+                          const next = [...experiences];
+                          next[idx] = { ...next[idx], company: e.target.value };
+                          setExperiences(next);
+                        }}
+                        placeholder="Company"
+                        className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Role Title</label>
+                      <input
+                        value={exp.title}
+                        onChange={(e) => {
+                          const next = [...experiences];
+                          next[idx] = { ...next[idx], title: e.target.value };
+                          setExperiences(next);
+                        }}
+                        placeholder="Role Title"
+                        className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Dates</label>
+                      <input
+                        value={exp.dates}
+                        onChange={(e) => {
+                          const next = [...experiences];
+                          next[idx] = { ...next[idx], dates: e.target.value };
+                          setExperiences(next);
+                        }}
+                        placeholder="Jan 2025 – Present"
+                        className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Location</label>
+                      <input
+                        value={exp.location || ""}
+                        onChange={(e) => {
+                          const next = [...experiences];
+                          next[idx] = { ...next[idx], location: e.target.value };
+                          setExperiences(next);
+                        }}
+                        placeholder="Bengaluru, India"
+                        className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-inkSecondary mb-1">Highlights (one per line)</label>
+                    <textarea
+                      rows={3}
+                      value={(exp.bullets || []).join("\n")}
                       onChange={(e) => {
                         const next = [...experiences];
-                        next[idx] = { ...next[idx], company: e.target.value };
+                        next[idx] = { ...next[idx], bullets: e.target.value.split("\n") };
                         setExperiences(next);
                       }}
-                      placeholder="Company"
-                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                    />
-                    <input
-                      value={exp.title}
-                      onChange={(e) => {
-                        const next = [...experiences];
-                        next[idx] = { ...next[idx], title: e.target.value };
-                        setExperiences(next);
-                      }}
-                      placeholder="Title"
-                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                    />
-                    <input
-                      value={exp.dates}
-                      onChange={(e) => {
-                        const next = [...experiences];
-                        next[idx] = { ...next[idx], dates: e.target.value };
-                        setExperiences(next);
-                      }}
-                      placeholder="Dates (2022 - Present)"
-                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
-                    />
-                    <input
-                      value={exp.location || ""}
-                      onChange={(e) => {
-                        const next = [...experiences];
-                        next[idx] = { ...next[idx], location: e.target.value };
-                        setExperiences(next);
-                      }}
-                      placeholder="Location"
-                      className="px-2.5 py-1.5 text-xs bg-surface border border-borderSubtle rounded"
+                      placeholder="One verified bullet per line..."
+                      className="w-full p-2.5 text-xs bg-surface border border-borderSubtle rounded-lg"
                     />
                   </div>
-                  <textarea
-                    rows={3}
-                    value={(exp.bullets || []).join("\n")}
-                    onChange={(e) => {
-                      const next = [...experiences];
-                      next[idx] = { ...next[idx], bullets: e.target.value.split("\n") };
-                      setExperiences(next);
-                    }}
-                    placeholder="One verified bullet per line..."
-                    className="w-full p-2 text-xs bg-surface border border-borderSubtle rounded"
+                </Card>
+              ))}
+            </div>
+
+            {/* Target Locations & Work Modes */}
+            <div className="space-y-3 pt-2 border-t border-borderSubtle">
+              <p className="text-xs font-semibold text-inkPrimary">Target Locations &amp; Work Modes</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-inkSecondary mb-1">
+                    Preferred Cities / Countries (comma-separated)
+                  </label>
+                  <input
+                    data-testid="profile-target-locations"
+                    value={targetLocationsText}
+                    onChange={(e) => setTargetLocationsText(e.target.value)}
+                    placeholder="Bengaluru, India, Remote"
+                    className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-lg"
                   />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-inkSecondary mb-1">Work Modes</label>
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {(["remote", "hybrid", "onsite"] as const).map((mode) => {
+                      const active = workModes.includes(mode);
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() =>
+                            setWorkModes((prev) =>
+                              prev.includes(mode) ? prev.filter((m) => m !== mode) : [...prev, mode]
+                            )
+                          }
+                          className={`px-3.5 h-9 rounded-full text-xs font-medium capitalize border transition-colors ${
+                            active
+                              ? "bg-inkPrimary text-canvas border-inkPrimary"
+                              : "bg-surface text-inkSecondary border-borderSubtle hover:text-inkPrimary"
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Projects & Research */}
+            <div className="space-y-2.5 pt-2 border-t border-borderSubtle">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-inkPrimary">Projects &amp; Research</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setProjectsList((prev) => [...prev, { name: "", description: "" }])}
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Project
+                </Button>
+              </div>
+              {projectsList.length === 0 ? (
+                <p className="text-xs text-inkMuted">No projects added yet — upload a resume or add one above.</p>
+              ) : (
+                projectsList.map((proj, idx) => (
+                  <Card key={idx} className="p-3 bg-canvas/50 space-y-2">
+                    <div>
+                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Project Name</label>
+                      <input
+                        value={proj.name}
+                        onChange={(e) => {
+                          const next = [...projectsList];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setProjectsList(next);
+                        }}
+                        className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-inkSecondary mb-1">Description</label>
+                      <textarea
+                        rows={2}
+                        value={proj.description || ""}
+                        onChange={(e) => {
+                          const next = [...projectsList];
+                          next[idx] = { ...next[idx], description: e.target.value };
+                          setProjectsList(next);
+                        }}
+                        className="w-full p-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                      />
+                    </div>
+                  </Card>
+                ))
+              )}
+            </div>
+
+            {/* Education */}
+            <div className="space-y-2.5 pt-2 border-t border-borderSubtle">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-inkPrimary">Education</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setEducationList((prev) => [...prev, { degree: "", institution: "", dates: "" }])}
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Education
+                </Button>
+              </div>
+              {educationList.map((ed, idx) => (
+                <Card key={idx} className="p-3 bg-canvas/50 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-inkSecondary mb-1">Degree</label>
+                    <input
+                      value={ed.degree || ""}
+                      onChange={(e) => {
+                        const next = [...educationList];
+                        next[idx] = { ...next[idx], degree: e.target.value };
+                        setEducationList(next);
+                      }}
+                      className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-inkSecondary mb-1">Institution</label>
+                    <input
+                      value={ed.institution || ""}
+                      onChange={(e) => {
+                        const next = [...educationList];
+                        next[idx] = { ...next[idx], institution: e.target.value };
+                        setEducationList(next);
+                      }}
+                      className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-inkSecondary mb-1">Dates</label>
+                    <input
+                      value={ed.dates || ""}
+                      onChange={(e) => {
+                        const next = [...educationList];
+                        next[idx] = { ...next[idx], dates: e.target.value };
+                        setEducationList(next);
+                      }}
+                      className="w-full px-2.5 py-2 text-xs bg-surface border border-borderSubtle rounded-lg"
+                    />
+                  </div>
                 </Card>
               ))}
             </div>
@@ -827,7 +1014,7 @@ export function StudioPage() {
                         ATS readability: {Math.round(activeResume.ats_parse_score)}%
                       </span>
                     </div>
-                    <PdfPreviewCanvas pdfUrl={`/api/v1/resumes/${activeResume.id}/pdf`} />
+                    <PdfPreviewCanvas pdfUrl={`/api/v1/resumes/${activeResume.id}/pdf`} loadingLabel="Rendering tailored PDF…" />
                   </Card>
                 ) : (
                   <EmptyState
@@ -972,7 +1159,7 @@ export function StudioPage() {
             </div>
             <div className="flex-1 overflow-y-auto p-4">
               {uploadedResume.mime === "application/pdf" ? (
-                <PdfPreviewCanvas pdfUrl="/api/v1/profile/resume-file" />
+                <PdfPreviewCanvas pdfUrl="/api/v1/profile/resume-file" loadingLabel="Loading resume preview…" />
               ) : (
                 <p className="text-sm text-inkSecondary text-center py-10">
                   Preview unavailable for DOCX files. Click <strong>Download</strong> above to view.

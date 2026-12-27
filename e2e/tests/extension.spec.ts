@@ -128,7 +128,7 @@ test("Manifest V3 Chromium Extension: raw JD confirmation, capture to DB/UI, and
       await webPage.getByRole("button", { name: "Sign In", exact: true }).click();
       await webPage.goto(`${API_ORIGIN}/feed`);
     }
-    await webPage.getByPlaceholder("Search role, skill, or company").fill("Principal Systems Engineer (MV3 E2E)");
+    await webPage.getByPlaceholder("Search roles or companies").fill("Principal Systems Engineer (MV3 E2E)");
     await expect(webPage.getByText("Principal Systems Engineer (MV3 E2E)").first()).toBeVisible();
 
     // Trigger extension autofill -> verify fields filled AND submitCount === 0

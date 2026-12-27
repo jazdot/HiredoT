@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 
 # Map (country, region_code) -> canonical cities and all aliases/state abbreviations
@@ -36,6 +37,18 @@ _CITY_ALIASES: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("usa", "mi", "detroit", ("detroit", "dearborn", "ann arbor", "michigan")),
     ("usa", "nj", "new_jersey", ("new jersey", "newark", "jersey city")),
     ("usa", "il", "chicago", ("chicago", "illinois")),
+    ("usa", "co", "denver", ("denver", "boulder", "colorado")),
+    ("usa", "nv", "las_vegas", ("las vegas", "reno", "nevada")),
+    ("usa", "az", "phoenix", ("phoenix", "scottsdale", "arizona")),
+    ("usa", "ga", "atlanta", ("atlanta", "georgia")),
+    ("usa", "nc", "raleigh", ("raleigh", "charlotte", "durham", "north carolina")),
+    ("usa", "fl", "miami", ("miami", "tampa", "orlando", "florida")),
+    ("usa", "or", "portland", ("portland", "oregon")),
+    ("usa", "ut", "salt_lake", ("salt lake city", "utah")),
+    ("usa", "pa", "philadelphia", ("philadelphia", "pittsburgh", "pennsylvania")),
+    ("usa", "va", "virginia", ("virginia", "arlington", "mclean", "reston", "tysons")),
+    ("usa", "mn", "minneapolis", ("minneapolis", "minnesota")),
+    ("usa", "dc", "washington_dc", ("washington, dc", "washington dc")),
 ]
 
 _COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
@@ -83,20 +96,37 @@ class GeoTokens:
     regions: set[tuple[str, str]]  # (country, region)
     cities: set[str]
     is_remote: bool
+    is_global_remote: bool = False
+
+
+@lru_cache(maxsize=512)
+def _compiled_word_re(term: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])")
+
+
+@lru_cache(maxsize=512)
+def _compiled_iso_re(iso_upper: str) -> re.Pattern[str]:
+    return re.compile(rf"(?:^|[,\s\-/]){re.escape(iso_upper)}(?:$|[,\s\-/])")
+
+
+_REMOTE_RE = re.compile(r"\b(remote|work from home|wfh|anywhere)\b")
+_GLOBAL_REMOTE_RE = re.compile(r"\b(global|worldwide|anywhere|international|emea\s*&\s*apac)\b")
+_INDIA_KA_RE = re.compile(r"\bka\b")
 
 
 def _match_word(term: str, text_lower: str) -> bool:
-    if len(term) <= 3 or term.isalpha() and len(term) <= 4:
-        return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_lower))
+    if len(term) <= 3 or (term.isalpha() and len(term) <= 4):
+        return bool(_compiled_word_re(term).search(text_lower))
     return term in text_lower
 
 
-def parse_location_tokens(raw_text: str) -> GeoTokens:
+@lru_cache(maxsize=2048)
+def _parse_location_tokens_cached(raw_text: str) -> GeoTokens:
     tl = (raw_text or "").strip().lower()
     countries: set[str] = set()
     regions: set[tuple[str, str]] = set()
     cities: set[str] = set()
-    is_remote = bool(re.search(r"\b(remote|work from home|wfh|anywhere)\b", tl))
+    is_remote = bool(_REMOTE_RE.search(tl))
 
     for pat, (ctry, reg, city) in _STATE_CODE_RE:
         if pat.search(raw_text or ""):
@@ -118,7 +148,7 @@ def parse_location_tokens(raw_text: str) -> GeoTokens:
         for al in aliases:
             if len(al) <= 2:
                 # Only match 2-letter ISO codes as standalone uppercase token or suffix (", IN")
-                if re.search(rf"(?:^|[,\s\-/]){re.escape(al.upper())}(?:$|[,\s\-/])", raw_text or ""):
+                if _compiled_iso_re(al.upper()).search(raw_text or ""):
                     countries.add(ctry)
                     break
             elif _match_word(al, tl):
@@ -126,11 +156,24 @@ def parse_location_tokens(raw_text: str) -> GeoTokens:
                 break
 
     # "KA" alone paired with "India"
-    if "india" in countries and re.search(r"\bka\b", tl):
+    if "india" in countries and _INDIA_KA_RE.search(tl):
         regions.add(("india", "ka"))
         cities.add("bengaluru")
 
-    return GeoTokens(countries=countries, regions=regions, cities=cities, is_remote=is_remote)
+    explicit_global = bool(_GLOBAL_REMOTE_RE.search(tl))
+    is_global_remote = is_remote and (explicit_global or not countries)
+
+    return GeoTokens(
+        countries=countries,
+        regions=regions,
+        cities=cities,
+        is_remote=is_remote,
+        is_global_remote=is_global_remote,
+    )
+
+
+def parse_location_tokens(raw_text: str) -> GeoTokens:
+    return _parse_location_tokens_cached((raw_text or "").strip())
 
 
 def locations_compatible(
@@ -140,10 +183,12 @@ def locations_compatible(
     job_work_mode: str | None,
     *,
     wants_remote: bool = True,
+    user_work_modes: list[str] | None = None,
 ) -> tuple[str, float, str]:
     """Return (status, score [-0.45..1.0], human_label).
 
-    status in {"exact_city", "same_region", "same_country", "remote", "mismatch", "unknown"}.
+    Distinguishes country-restricted remote (e.g. 'Remote, USA') from Global Remote so
+    India-based users don't get flooded with US-only remote or foreign onsite roles.
     """
     user_blob = ", ".join(str(x).strip() for x in (user_locations or []) if str(x).strip())
     u = parse_location_tokens(user_blob)
@@ -154,22 +199,47 @@ def locations_compatible(
     else:
         job_blob = ", ".join(x for x in [job_location_raw or "", job_location_country or ""] if x.strip())
         j = parse_location_tokens(job_blob)
-    job_is_remote = (job_work_mode or "").lower() == "remote" or j.is_remote
+        if raw_toks.is_remote and raw_toks.is_global_remote and j.countries:
+            if re.search(r"\b(global|worldwide|anywhere)\b", (job_location_raw or "").lower()):
+                j = raw_toks
+
+    mode_l = (job_work_mode or "").lower()
+    job_is_remote = mode_l == "remote" or j.is_remote
+    job_is_onsite = mode_l == "onsite" and not j.is_remote
+    norm_modes = {str(m).lower() for m in (user_work_modes or []) if str(m).strip()}
+    excludes_onsite = bool(norm_modes) and "onsite" not in norm_modes
 
     if not user_blob or (not u.countries and not u.cities and not u.regions and not u.is_remote):
         return ("remote", 0.70, "Remote") if job_is_remote else ("unknown", 0.40, job_location_raw or "Flexible")
 
     # Region/city exact match (e.g. "Bengaluru" <-> "KA, India" / "India-Bengaluru" / "Bangalore")
     if u.cities and (u.cities & j.cities):
+        if excludes_onsite and job_is_onsite:
+            return "exact_city", 0.65, "Local onsite"
         return "exact_city", 1.0, "Location match"
     if u.regions and (u.regions & j.regions):
+        if excludes_onsite and job_is_onsite:
+            return "same_region", 0.60, "Local onsite"
         return "same_region", 0.96, "Location match"
     if u.countries and (u.countries & j.countries):
+        if excludes_onsite and job_is_onsite:
+            return "same_country", 0.45, "Same country (onsite)"
         return "same_country", 0.80, "Same country"
-    if job_is_remote and (wants_remote or u.is_remote):
-        return "remote", 0.72, "Remote compatible"
+
+    # Country-restricted remote (e.g. "Remote, USA" or "Remote - TX") when user is in India (no USA target!)
+    if job_is_remote and j.countries and u.countries and not (u.countries & j.countries):
+        if not j.is_global_remote:
+            return "mismatch", -0.40, f"Restricted remote: {job_location_raw or job_location_country}"
+
+    if job_is_remote and (wants_remote or u.is_remote) and (not j.countries or not u.countries or j.is_global_remote):
+        return "remote", 0.72, "Global remote" if j.is_global_remote else "Remote compatible"
+
     if u.countries and j.countries and not (u.countries & j.countries):
         return "mismatch", -0.45, f"Location mismatch: {job_location_raw or job_location_country}"
+
+    if excludes_onsite and job_is_onsite:
+        return "mismatch", -0.35, f"Onsite role: {job_location_raw or job_location_country}"
+
     return "unknown", 0.25, job_location_raw or "Location unspecified"
 
 

@@ -253,7 +253,13 @@ export function EvaluationDrawer({
 
   const workModeLabel =
     job.work_mode === "remote" ? "Remote" : job.work_mode === "hybrid" ? "Hybrid" : "Onsite";
-  const headerMeta = [cleanDisplayName(job.company.name), job.location_raw || job.location_country, workModeLabel]
+  const locText = (job.location_raw || job.location_country || "").trim();
+  const modeAlreadyInLoc = Boolean(locText && workModeLabel && locText.toLowerCase().includes(workModeLabel.toLowerCase()));
+  const headerMeta = [
+    cleanDisplayName(job.company.name),
+    locText,
+    modeAlreadyInLoc ? "" : workModeLabel,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -367,8 +373,6 @@ export function EvaluationDrawer({
             </a>
           </div>
 
-          <JitSetupBanner moduleId="eval_rules" />
-
           {streamError && (
             <Card className="p-3 border-statusDanger/40 bg-statusDanger/10 text-xs text-statusDanger">
               {streamError}
@@ -376,7 +380,14 @@ export function EvaluationDrawer({
           )}
 
           {isLoading && !showUnifiedFitCard && (
-            <p className="text-xs text-inkSecondary">Loading fit details…</p>
+            <Card className="p-5 space-y-3" data-testid="fit-loading-skeleton">
+              <div className="h-3 w-28 rounded bg-subtle animate-pulse" />
+              <div className="h-8 w-40 rounded-lg bg-subtle animate-pulse" />
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="h-12 rounded-xl bg-subtle animate-pulse" />
+                <div className="h-12 rounded-xl bg-subtle animate-pulse" />
+              </div>
+            </Card>
           )}
 
           {!isLoading && !showUnifiedFitCard && (
@@ -802,6 +813,8 @@ export function EvaluationDrawer({
               )}
             </div>
           )}
+
+          <JitSetupBanner moduleId="eval_rules" />
 
           <details className="rounded-2xl bg-surface border border-borderSubtle p-4 text-xs group" data-testid="listing-details-toggle">
             <summary className="cursor-pointer font-semibold text-inkPrimary flex items-center justify-between list-none">

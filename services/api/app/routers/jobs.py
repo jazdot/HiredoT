@@ -21,7 +21,12 @@ from app.models.auth import User
 from app.ai.llm_router import generate_embedding, generate_embeddings_batch
 from app.ai.calibration import build_job_embedding_text
 from app.ai.geo import is_staffing_agency
-from app.ai.matching import BEST_MATCH_MIN_PCT, compute_canonical_match, extract_profile_skills
+from app.ai.matching import (
+    BEST_MATCH_MIN_PCT,
+    compute_canonical_match,
+    compute_canonical_match_light,
+    extract_profile_skills,
+)
 from app.ai.pipeline import _profile_to_text
 from app.ingestion.role_taxonomy import detect_domain_bucket
 from app.models.jobs import CanonicalJob, Company, CompanyWatchlist, IngestionRun
@@ -423,13 +428,24 @@ async def list_jobs(
 
     match_map: dict[UUID, int] = {}
     if use_best_match and prof is not None:
-        all_candidates = (
-            await db.execute(stmt.order_by(CanonicalJob.first_seen_at.desc(), CanonicalJob.id.desc()).limit(2000))
-        ).scalars().all()
         from app.ai.matching import _role_tokens
         pre_skills = extract_profile_skills(prof)
         pre_role_tokens = _role_tokens(prof)
         pre_bucket = detect_domain_bucket(getattr(prof, "domain", None), prof.target_roles, pre_skills, prof.headline)
+        pre_eff_locs = list(prof.target_locations or [])
+        if not pre_eff_locs:
+            clinks = getattr(prof, "contact_links_json", None) or {}
+            cjson = getattr(prof, "contact_json", None) or {}
+            dplan = getattr(prof, "discovery_plan_json", None) or {}
+            for cand_loc in (
+                clinks.get("city"),
+                cjson.get("location"),
+                ", ".join(x for x in [dplan.get("inferred_home_city"), dplan.get("inferred_home_country")] if x),
+            ):
+                if cand_loc and str(cand_loc).strip():
+                    pre_eff_locs.append(str(cand_loc).strip())
+                    break
+
         enforce_gate = (
             not include_all
             and not (q and q.strip())
@@ -439,27 +455,139 @@ async def list_jobs(
             and min_match is None
         )
 
-        scored: list[tuple[float, datetime, int, CanonicalJob]] = []
-        for j in all_candidates:
-            cm = compute_canonical_match(
-                j,
-                prof,
-                now,
-                company_name=j.company.name if j.company else "",
-                pre_bucket=pre_bucket,
-                pre_role_tokens=pre_role_tokens,
-                pre_skills=pre_skills,
+        # Fast path: PostgreSQL HNSW pgvector selects top 450 candidates without transferring embeddings or full JDs!
+        scored_ids: list[tuple[float, float, int, UUID]] = []
+        if prof.profile_embedding is not None:
+            prof_vec = list(prof.profile_embedding)
+            dist_expr = CanonicalJob.embedding.cosine_distance(prof_vec)
+            light_stmt = (
+                select(
+                    CanonicalJob.id,
+                    CanonicalJob.title,
+                    func.left(CanonicalJob.description_raw, 1200),
+                    CanonicalJob.location_raw,
+                    CanonicalJob.location_country,
+                    CanonicalJob.work_mode,
+                    CanonicalJob.min_exp_years,
+                    CanonicalJob.first_seen_at,
+                    Company.name,
+                    (1.0 - dist_expr).label("vec_sim"),
+                )
+                .join(Company, CanonicalJob.company_id == Company.id)
             )
-            if enforce_gate and not cm.passes_best_match_gate:
-                continue
-            if min_match is not None and cm.match_pct < min_match:
-                continue
-            scored.append((cm.raw_score, j.first_seen_at, cm.match_pct, j))
-        scored.sort(key=lambda tup: (round(tup[0], 6), tup[1].timestamp(), str(tup[3].id)), reverse=True)
-        total = len(scored)
-        page_rows = scored[offset : offset + limit]
-        jobs = [tup[3] for tup in page_rows]
-        match_map = {tup[3].id: tup[2] for tup in page_rows}
+            if conditions:
+                light_stmt = light_stmt.where(*conditions)
+            light_rows = (
+                await db.execute(
+                    light_stmt.where(CanonicalJob.embedding.is_not(None))
+                    .order_by(dist_expr)
+                    .limit(350)
+                )
+            ).all()
+            no_emb_stmt = (
+                select(
+                    CanonicalJob.id,
+                    CanonicalJob.title,
+                    func.left(CanonicalJob.description_raw, 1200),
+                    CanonicalJob.location_raw,
+                    CanonicalJob.location_country,
+                    CanonicalJob.work_mode,
+                    CanonicalJob.min_exp_years,
+                    CanonicalJob.first_seen_at,
+                    Company.name,
+                )
+                .join(Company, CanonicalJob.company_id == Company.id)
+                .where(CanonicalJob.embedding.is_(None))
+            )
+            if conditions:
+                no_emb_stmt = no_emb_stmt.where(*conditions)
+            no_emb_rows = (await db.execute(no_emb_stmt.order_by(CanonicalJob.first_seen_at.desc()).limit(100))).all()
+            for r in (*light_rows, *((*x, 0.0) for x in no_emb_rows)):
+                cm = compute_canonical_match_light(
+                    title=r[1],
+                    description_head=r[2] or "",
+                    location_raw=r[3],
+                    location_country=r[4],
+                    work_mode=r[5],
+                    min_exp_years=r[6],
+                    first_seen_at=r[7],
+                    company_name=r[8] or "",
+                    vec_sim=float(r[9] or 0.0),
+                    profile=prof,
+                    now=now,
+                    pre_bucket=pre_bucket,
+                    pre_role_tokens=pre_role_tokens,
+                    pre_skills=pre_skills,
+                    pre_eff_locs=pre_eff_locs,
+                )
+                if enforce_gate and not cm.passes_best_match_gate:
+                    continue
+                if min_match is not None and cm.match_pct < min_match:
+                    continue
+                scored_ids.append((cm.raw_score, r[7].timestamp(), cm.match_pct, r[0]))
+        else:
+            light_stmt = (
+                select(
+                    CanonicalJob.id,
+                    CanonicalJob.title,
+                    func.left(CanonicalJob.description_raw, 1200),
+                    CanonicalJob.location_raw,
+                    CanonicalJob.location_country,
+                    CanonicalJob.work_mode,
+                    CanonicalJob.min_exp_years,
+                    CanonicalJob.first_seen_at,
+                    Company.name,
+                )
+                .join(Company, CanonicalJob.company_id == Company.id)
+            )
+            if conditions:
+                light_stmt = light_stmt.where(*conditions)
+            light_rows = (
+                await db.execute(
+                    light_stmt.order_by(CanonicalJob.first_seen_at.desc(), CanonicalJob.id.desc()).limit(350)
+                )
+            ).all()
+            for r in light_rows:
+                cm = compute_canonical_match_light(
+                    title=r[1],
+                    description_head=r[2] or "",
+                    location_raw=r[3],
+                    location_country=r[4],
+                    work_mode=r[5],
+                    min_exp_years=r[6],
+                    first_seen_at=r[7],
+                    company_name=r[8] or "",
+                    vec_sim=0.0,
+                    profile=prof,
+                    now=now,
+                    pre_bucket=pre_bucket,
+                    pre_role_tokens=pre_role_tokens,
+                    pre_skills=pre_skills,
+                    pre_eff_locs=pre_eff_locs,
+                )
+                if enforce_gate and not cm.passes_best_match_gate:
+                    continue
+                if min_match is not None and cm.match_pct < min_match:
+                    continue
+                scored_ids.append((cm.raw_score, r[7].timestamp(), cm.match_pct, r[0]))
+
+        scored_ids.sort(key=lambda tup: (round(tup[0], 6), tup[1], str(tup[3])), reverse=True)
+        total = len(scored_ids)
+        page_slice = scored_ids[offset : offset + limit]
+        page_ids = [tup[3] for tup in page_slice]
+        match_map = {tup[3]: tup[2] for tup in page_slice}
+        if page_ids:
+            fetched = (
+                await db.execute(
+                    select(CanonicalJob)
+                    .options(selectinload(CanonicalJob.company), selectinload(CanonicalJob.sources))
+                    .where(CanonicalJob.id.in_(page_ids))
+                )
+            ).scalars().all()
+            by_id = {j.id: j for j in fetched}
+            jobs = [by_id[jid] for jid in page_ids if jid in by_id]
+        else:
+            jobs = []
     else:
         count_stmt = select(func.count(CanonicalJob.id)).join(Company, CanonicalJob.company_id == Company.id)
         if conditions:

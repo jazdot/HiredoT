@@ -98,7 +98,7 @@ test.describe("Phase 13 — Visual Restraint, Locked 64px Header, GSAP Hands & S
     expect(hBoxTop && Math.round(hBoxTop.y) === 0 && Math.round(hBoxTop.height) === 64).toBe(true);
 
     await page.goto("/feed");
-    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
+    await expect(page.getByPlaceholder("Search roles or companies")).toBeVisible();
     await assertNoBannedFluff(page, "/feed");
     await page.evaluate(() => window.scrollTo(0, 600));
     const hBoxScrolled = await header.boundingBox();

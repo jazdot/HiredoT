@@ -85,7 +85,7 @@ test.describe("Phase 17 — U-Notch Dock, Push-Over Drawer, Draggable Sheet, App
     // 6. Jobs page: no redundant h1, scroll-aware header, infinite scroll if total > 20, draggable single-line sheet
     await nav.getByTestId("mobile-nav-jobs").click();
     await expect(page.getByRole("heading", { level: 1, name: "Jobs" })).toHaveCount(0);
-    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
+    await expect(page.getByPlaceholder("Search roles or companies")).toBeVisible();
     expect(await page.locator("svg.lucide-sparkles").count()).toBe(0);
 
     const firstCard = page.getByTestId("job-card").first();

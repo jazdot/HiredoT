@@ -97,7 +97,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
 
     // 4. Jobs Track Switcher + Compact JIT Sheet + Add Job + Live Fit Breakdown
     await page.getByTestId("desktop-dock").getByRole("link", { name: "Jobs" }).click();
-    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
+    await expect(page.getByPlaceholder("Search roles or companies")).toBeVisible();
     await expect(page.getByTestId("jit-banner-feed_comp")).toBeVisible();
     await page.getByTestId("jit-setup-btn-feed_comp").click();
     await expect(page.getByTestId("jit-sheet-feed_comp")).toBeVisible();
@@ -119,7 +119,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
       .fill("Build Python FastAPI PostgreSQL Redis distributed systems with pgvector search.");
     await page.getByRole("button", { name: "Capture & Deduplicate" }).click();
 
-    await page.getByPlaceholder("Search role, skill, or company").fill(capturedTitle);
+    await page.getByPlaceholder("Search roles or companies").fill(capturedTitle);
     await expect(page.getByRole("heading", { name: "Distributed Systems Lead [E2E]" }).first()).toBeVisible();
 
     // Fit Breakdown Drawer + JIT eval_rules pill + live Fit Check + Answers
@@ -147,7 +147,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
     await page.getByRole("button", { name: "Your Profile" }).click();
     await page.getByRole("button", { name: "Add Role" }).click();
     await page.getByPlaceholder("Company").first().fill("Meridian Systems");
-    await page.getByPlaceholder("Title").first().fill("Senior Python Engineer");
+    await page.getByPlaceholder("Role Title").first().fill("Senior Python Engineer");
     await page
       .getByPlaceholder("One verified bullet per line...")
       .first()
@@ -255,7 +255,7 @@ test.describe("HiredoT Full-Stack End-to-End Verification", () => {
 
     const tabs = [
       { label: "Home", check: () => expect(page.getByText("Top Matches")).toBeVisible() },
-      { label: "Jobs", check: () => expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible() },
+      { label: "Jobs", check: () => expect(page.getByPlaceholder("Search roles or companies")).toBeVisible() },
       { label: "Applications", check: () => expect(page.getByTestId("jit-banner-pipeline_sync")).toBeVisible() },
       { label: "Profile", check: () => expect(page.getByTestId("resume-upload-dropzone")).toBeVisible() },
     ];

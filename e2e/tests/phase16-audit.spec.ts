@@ -41,7 +41,7 @@ test.describe("Phase 16 — Streaming Check Fit, Diff Studio, Clean Network & Ze
 
     // 2. Jobs Feed + Open Evaluation Drawer: unwrapped title, zero Thorough mode, single Fit Card
     await page.goto("/feed");
-    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
+    await expect(page.getByPlaceholder("Search roles or companies")).toBeVisible();
     expect(await page.locator("svg.lucide-sparkles").count()).toBe(0);
 
     const firstCard = page.getByTestId("job-card").first();
@@ -76,7 +76,7 @@ test.describe("Phase 16 — Streaming Check Fit, Diff Studio, Clean Network & Ze
     // Add 1 experience & verify tailor creates Before/After Changes view with diff summary
     await page.getByRole("button", { name: "Your Profile" }).click();
     await page.getByPlaceholder("Company").first().fill("Meridian Mobility");
-    await page.getByPlaceholder("Title").first().fill("Automotive Validation Engineer");
+    await page.getByPlaceholder("Role Title").first().fill("Automotive Validation Engineer");
     await page.getByPlaceholder("One verified bullet per line...").first().fill("Validated CANoe and HIL infotainment benches in Bengaluru.");
     await page.getByRole("button", { name: "Save Profile" }).click();
     await expect(page.getByText("Profile saved.")).toBeVisible();

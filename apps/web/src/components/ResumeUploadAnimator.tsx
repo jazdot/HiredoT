@@ -38,7 +38,7 @@ export function ResumeUploadAnimator({
             <HiredoTLogo variant="mark" animation="loading" className="w-6 h-6 shrink-0" />
           )}
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-inkPrimary truncate">
+            <p className="text-sm font-semibold text-inkPrimary line-clamp-2 leading-snug">
               {isDone ? completedSummary || "Resume synced to your profile!" : filename ? `Analyzing ${filename}` : "Processing resume…"}
             </p>
             {!isDone && (

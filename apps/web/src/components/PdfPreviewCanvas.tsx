@@ -3,7 +3,13 @@ import * as pdfjsLib from "pdfjs-dist";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
-export function PdfPreviewCanvas({ pdfUrl }: { pdfUrl: string }) {
+export function PdfPreviewCanvas({
+  pdfUrl,
+  loadingLabel = "Loading resume preview…",
+}: {
+  pdfUrl: string;
+  loadingLabel?: string;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [pagesRendered, setPagesRendered] = useState(0);
@@ -56,7 +62,7 @@ export function PdfPreviewCanvas({ pdfUrl }: { pdfUrl: string }) {
     <div className="space-y-2">
       {pagesRendered === 0 && (
         <div className="h-48 rounded bg-subtle animate-pulse flex items-center justify-center text-xs text-inkSecondary">
-          Rendering Typst PDF preview...
+          {loadingLabel}
         </div>
       )}
       <div ref={containerRef} data-testid="typst-pdf-canvas" className="space-y-3" />

@@ -23,6 +23,7 @@ from app.ingestion.resume_vault import apply_parsed_resume_to_profile, save_uplo
 from app.ingestion.domain_ats_registry import get_curated_companies_for_domain
 from app.ingestion.resume_parser import (
     DOMAIN_ROLE_SUGGESTIONS as PARSER_DOMAIN_ROLES,
+    extract_pdf_links,
     extract_resume_deterministic,
     extract_text_layout_aware,
 )
@@ -291,7 +292,8 @@ async def parse_resume_upload(
     if not extracted_text.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No selectable text found in uploaded document")
 
-    preview = extract_resume_deterministic(extracted_text, user.full_name, user.email)
+    pdf_links = extract_pdf_links(raw, filename)
+    preview = extract_resume_deterministic(extracted_text, user.full_name, user.email, pdf_links=pdf_links)
     prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user.id))).scalar_one_or_none()
     if not prof:
         prof = CandidateProfile(user_id=user.id, contact_json={"full_name": user.full_name, "email": user.email})
@@ -305,7 +307,7 @@ async def parse_resume_upload(
         extracted_text=extracted_text,
     )
     if auto_apply:
-        apply_parsed_resume_to_profile(prof, preview, user)
+        apply_parsed_resume_to_profile(prof, preview, user, replace_profile=True, sync_location=True)
     await db.commit()
     preview["uploaded_resume"] = uploaded_meta
     if not async_mode:
@@ -325,7 +327,7 @@ async def parse_resume_upload(
             "result": preview,
         },
     )
-    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000], auto_apply)
+    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000], auto_apply, pdf_links)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         content={
@@ -462,33 +464,60 @@ async def get_onboarding_state(
         completed = profile.onboarding_completed_at is not None
         completed_jits = list(profile.completed_jit_modules or [])
 
-    from sqlalchemy.orm import selectinload
+    from app.ai.matching import compute_canonical_match_light
     live_jobs_count = int((await db.execute(select(func.count(CanonicalJob.id)).where(CanonicalJob.status == "live"))).scalar_one() or 0)
     matched_jobs_count = 0
     if profile.target_roles or profile.skills_json or profile.profile_embedding is not None:
-        cand_jobs = (
-            await db.execute(
-                select(CanonicalJob)
-                .where(CanonicalJob.status == "live")
-                .options(selectinload(CanonicalJob.company))
-                .order_by(CanonicalJob.first_seen_at.desc())
-                .limit(2000)
-            )
-        ).scalars().all()
         p_skills = extract_profile_skills(profile)
         p_rt = _role_tokens(profile)
         p_bucket = detect_domain_bucket(getattr(profile, "domain", None), profile.target_roles, p_skills, profile.headline)
-        for cj in cand_jobs:
-            if compute_canonical_match(
-                cj,
-                profile,
-                now,
-                company_name=cj.company.name if cj.company else "",
-                pre_bucket=p_bucket,
-                pre_role_tokens=p_rt,
-                pre_skills=p_skills,
-            ).passes_best_match_gate:
-                matched_jobs_count += 1
+        p_locs = list(profile.target_locations or [])
+        if profile.profile_embedding is not None:
+            pvec = list(profile.profile_embedding)
+            dist_e = CanonicalJob.embedding.cosine_distance(pvec)
+            lrows = (
+                await db.execute(
+                    select(
+                        CanonicalJob.title, func.left(CanonicalJob.description_raw, 1200),
+                        CanonicalJob.location_raw, CanonicalJob.location_country, CanonicalJob.work_mode,
+                        CanonicalJob.min_exp_years, CanonicalJob.first_seen_at, Company.name, (1.0 - dist_e),
+                    )
+                    .join(Company, CanonicalJob.company_id == Company.id)
+                    .where(CanonicalJob.status == "live", CanonicalJob.embedding.is_not(None))
+                    .order_by(dist_e)
+                    .limit(350)
+                )
+            ).all()
+            for r in lrows:
+                if compute_canonical_match_light(
+                    title=r[0], description_head=r[1] or "", location_raw=r[2], location_country=r[3],
+                    work_mode=r[4], min_exp_years=r[5], first_seen_at=r[6], company_name=r[7] or "",
+                    vec_sim=float(r[8] or 0.0), profile=profile, now=now,
+                    pre_bucket=p_bucket, pre_role_tokens=p_rt, pre_skills=p_skills, pre_eff_locs=p_locs,
+                ).passes_best_match_gate:
+                    matched_jobs_count += 1
+        else:
+            lrows = (
+                await db.execute(
+                    select(
+                        CanonicalJob.title, func.left(CanonicalJob.description_raw, 1200),
+                        CanonicalJob.location_raw, CanonicalJob.location_country, CanonicalJob.work_mode,
+                        CanonicalJob.min_exp_years, CanonicalJob.first_seen_at, Company.name,
+                    )
+                    .join(Company, CanonicalJob.company_id == Company.id)
+                    .where(CanonicalJob.status == "live")
+                    .order_by(CanonicalJob.first_seen_at.desc())
+                    .limit(350)
+                )
+            ).all()
+            for r in lrows:
+                if compute_canonical_match_light(
+                    title=r[0], description_head=r[1] or "", location_raw=r[2], location_country=r[3],
+                    work_mode=r[4], min_exp_years=r[5], first_seen_at=r[6], company_name=r[7] or "",
+                    vec_sim=0.0, profile=profile, now=now,
+                    pre_bucket=p_bucket, pre_role_tokens=p_rt, pre_skills=p_skills, pre_eff_locs=p_locs,
+                ).passes_best_match_gate:
+                    matched_jobs_count += 1
     else:
         matched_jobs_count = live_jobs_count
     avg_ats_parse_raw = (
@@ -668,23 +697,58 @@ async def update_candidate_onboarding(
     )
     readiness_score, readiness_items = _compute_candidate_readiness(profile, len(watchlist_ids), stories_count)
 
-    from sqlalchemy.orm import selectinload
-    _cand_jobs = (
-        await db.execute(
-            select(CanonicalJob)
-            .where(CanonicalJob.status == "live")
-            .options(selectinload(CanonicalJob.company))
-            .order_by(CanonicalJob.first_seen_at.desc())
-            .limit(2000)
-        )
-    ).scalars().all()
+    from app.ai.matching import compute_canonical_match_light
     _ps = extract_profile_skills(profile)
     _prt = _role_tokens(profile)
     _pb = detect_domain_bucket(getattr(profile, "domain", None), profile.target_roles, _ps, profile.headline)
-    matched_jobs_count = sum(
-        1 for cj in _cand_jobs
-        if compute_canonical_match(cj, profile, now, company_name=cj.company.name if cj.company else "", pre_bucket=_pb, pre_role_tokens=_prt, pre_skills=_ps).passes_best_match_gate
-    )
+    _plocs = list(profile.target_locations or [])
+    matched_jobs_count = 0
+    if profile.profile_embedding is not None:
+        _pvec = list(profile.profile_embedding)
+        _de = CanonicalJob.embedding.cosine_distance(_pvec)
+        _lrows = (
+            await db.execute(
+                select(
+                    CanonicalJob.title, func.left(CanonicalJob.description_raw, 1200),
+                    CanonicalJob.location_raw, CanonicalJob.location_country, CanonicalJob.work_mode,
+                    CanonicalJob.min_exp_years, CanonicalJob.first_seen_at, Company.name, (1.0 - _de),
+                )
+                .join(Company, CanonicalJob.company_id == Company.id)
+                .where(CanonicalJob.status == "live", CanonicalJob.embedding.is_not(None))
+                .order_by(_de)
+                .limit(350)
+            )
+        ).all()
+        for r in _lrows:
+            if compute_canonical_match_light(
+                title=r[0], description_head=r[1] or "", location_raw=r[2], location_country=r[3],
+                work_mode=r[4], min_exp_years=r[5], first_seen_at=r[6], company_name=r[7] or "",
+                vec_sim=float(r[8] or 0.0), profile=profile, now=now,
+                pre_bucket=_pb, pre_role_tokens=_prt, pre_skills=_ps, pre_eff_locs=_plocs,
+            ).passes_best_match_gate:
+                matched_jobs_count += 1
+    else:
+        _lrows = (
+            await db.execute(
+                select(
+                    CanonicalJob.title, func.left(CanonicalJob.description_raw, 1200),
+                    CanonicalJob.location_raw, CanonicalJob.location_country, CanonicalJob.work_mode,
+                    CanonicalJob.min_exp_years, CanonicalJob.first_seen_at, Company.name,
+                )
+                .join(Company, CanonicalJob.company_id == Company.id)
+                .where(CanonicalJob.status == "live")
+                .order_by(CanonicalJob.first_seen_at.desc())
+                .limit(350)
+            )
+        ).all()
+        for r in _lrows:
+            if compute_canonical_match_light(
+                title=r[0], description_head=r[1] or "", location_raw=r[2], location_country=r[3],
+                work_mode=r[4], min_exp_years=r[5], first_seen_at=r[6], company_name=r[7] or "",
+                vec_sim=0.0, profile=profile, now=now,
+                pre_bucket=_pb, pre_role_tokens=_prt, pre_skills=_ps, pre_eff_locs=_plocs,
+            ).passes_best_match_gate:
+                matched_jobs_count += 1
     fresh_jobs_count = int(
         (
             await db.execute(

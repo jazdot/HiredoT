@@ -134,7 +134,7 @@ test.describe("Phase 12 Craft Audit — Multi-Viewport Layout, Logo, Lamp, JIT &
     // Verify above-the-fold Jobs on 390x844 Mobile with uncompleted JIT banner
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: "Jobs" }).click();
-    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
+    await expect(page.getByPlaceholder("Search roles or companies")).toBeVisible();
 
     const jitBanner = page.getByTestId("jit-banner-feed_comp");
     await expect(jitBanner).toBeVisible();

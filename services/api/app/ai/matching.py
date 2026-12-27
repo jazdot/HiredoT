@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 import re
 from typing import Any
 
@@ -48,12 +49,19 @@ def extract_profile_skills(profile: CandidateProfile) -> list[str]:
     return out
 
 
+@lru_cache(maxsize=2048)
+def _compiled_skill_re(sl: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-z0-9]){re.escape(sl)}(?![a-z0-9])")
+
+
 def _skill_in_text(skill: str, text_lower: str) -> bool:
     sl = skill.lower().strip()
     if not sl:
         return False
     if len(sl) <= 4 or sl.replace("+", "").replace("#", "").isalnum():
-        return bool(re.search(rf"(?<![a-z0-9]){re.escape(sl)}(?![a-z0-9])", text_lower))
+        if sl not in text_lower:
+            return False
+        return bool(_compiled_skill_re(sl).search(text_lower))
     return sl in text_lower
 
 
@@ -161,6 +169,7 @@ def compute_canonical_match(
         job.location_country,
         job.work_mode,
         wants_remote=wants_remote,
+        user_work_modes=list(profile.work_modes or []),
     )
 
     # 4. Experience band check
@@ -201,6 +210,108 @@ def compute_canonical_match(
         match_pct=pct,
         matched_skills=matched_skills[:10],
         missing_skills=missing_skills[:6],
+        geo_status=geo_status,
+        geo_label=geo_label,
+        exp_status=exp_status,
+        exp_gap_years=exp_gap,
+        is_agency=agency,
+        passes_best_match_gate=passes_gate,
+        domain_bucket=bucket,
+    )
+
+
+def compute_canonical_match_light(
+    *,
+    title: str,
+    description_head: str,
+    location_raw: str | None,
+    location_country: str | None,
+    work_mode: str | None,
+    min_exp_years: int | None,
+    first_seen_at: datetime,
+    company_name: str,
+    vec_sim: float,
+    profile: CandidateProfile,
+    now: datetime | None = None,
+    pre_bucket: str | None = None,
+    pre_role_tokens: set[str] | None = None,
+    pre_skills: list[str] | None = None,
+    pre_eff_locs: list[str] | None = None,
+) -> CanonicalMatchResult:
+    """Fast match scorer using SQL-computed pgvector cosine similarity + truncated JD text."""
+    now = now or datetime.now(UTC)
+    skills = pre_skills if pre_skills is not None else extract_profile_skills(profile)
+    role_tokens = pre_role_tokens if pre_role_tokens is not None else _role_tokens(profile)
+    bucket = pre_bucket or detect_domain_bucket(
+        getattr(profile, "domain", None),
+        profile.target_roles,
+        skills,
+        profile.headline,
+    )
+
+    title_l = (title or "").lower()
+    desc_l = (description_head or "").lower()
+    blob_l = f"{title_l} {desc_l}"
+
+    matched_skills = [sk for sk in skills if _skill_in_text(sk, blob_l)]
+    skill_ratio = min(1.0, len(matched_skills) / max(1, min(len(skills), 4))) if skills else 0.0
+    title_hits = sum(1 for tok in role_tokens if _skill_in_text(tok, title_l)) if role_tokens else 0
+    role_ratio = min(1.0, title_hits / max(1, min(len(role_tokens), 2))) if role_tokens else 0.0
+    exact_role = any(
+        len(str(r).strip()) >= 5 and str(r).strip().lower() in title_l
+        for r in (profile.target_roles or [])
+    )
+    if exact_role:
+        role_ratio = 1.0
+
+    conflict = has_domain_conflict(bucket, title or "", description_head or "")
+    anchored = has_domain_anchor(bucket, title or "", description_head or "")
+    kw_score = 0.62 * role_ratio + 0.38 * skill_ratio
+
+    wants_remote = not (profile.work_modes or []) or any(
+        str(w).lower() == "remote" for w in (profile.work_modes or [])
+    )
+    eff_locs = pre_eff_locs if pre_eff_locs is not None else list(profile.target_locations or [])
+    geo_status, loc_score, geo_label = locations_compatible(
+        eff_locs,
+        location_raw,
+        location_country,
+        work_mode,
+        wants_remote=wants_remote,
+        user_work_modes=list(profile.work_modes or []),
+    )
+
+    exp_gap = 0
+    if profile.years_experience is not None and min_exp_years is not None:
+        exp_gap = int(min_exp_years) - int(profile.years_experience)
+    exp_status = "strong" if exp_gap <= 1 else ("stretch" if exp_gap <= 3 else "gap")
+
+    age_h = max(0.0, (now - first_seen_at).total_seconds() / 3600.0)
+    fresh_score = 1.0 if age_h <= 24 else (0.65 if age_h <= 72 else (0.35 if age_h <= 168 else 0.0))
+    agency = is_staffing_agency(company_name or "", description_head or "")
+
+    raw = 0.34 * max(0.0, min(1.0, float(vec_sim or 0.0))) + 0.42 * kw_score + 0.19 * loc_score + 0.05 * fresh_score
+    if conflict:
+        raw -= 0.38
+    elif not anchored and title_hits == 0 and len(matched_skills) < 2:
+        raw -= 0.28
+    if agency:
+        raw -= 0.06
+    if exp_gap > 3:
+        raw -= 0.10
+
+    pct = int(round(max(10.0, min(98.0, 22.0 + raw * 82.0))))
+    if conflict or geo_status == "mismatch":
+        pct = min(pct, 42)
+    elif not anchored and title_hits == 0 and len(matched_skills) < 2:
+        pct = min(pct, 46)
+
+    passes_gate = pct >= BEST_MATCH_MIN_PCT and geo_status != "mismatch" and not conflict
+    return CanonicalMatchResult(
+        raw_score=round(raw, 4),
+        match_pct=pct,
+        matched_skills=matched_skills[:10],
+        missing_skills=[],
         geo_status=geo_status,
         geo_label=geo_label,
         exp_status=exp_status,

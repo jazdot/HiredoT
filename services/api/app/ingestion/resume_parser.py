@@ -19,11 +19,31 @@ from app.models.auth import User
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?:\+?\d[\d\s\-().]{7,}\d)")
-_LINKEDIN_RE = re.compile(r"https?://(?:www\.)?linkedin\.com/in/[A-Za-z0-9_.\-%]+/?", re.I)
-_GITHUB_RE = re.compile(r"https?://(?:www\.)?github\.com/[A-Za-z0-9_.\-]+/?", re.I)
+_LINKEDIN_RE = re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_.\-%]+/?", re.I)
+_GITHUB_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_.\-]+/?", re.I)
 _PORTFOLIO_RE = re.compile(r"https?://(?!(?:www\.)?(?:linkedin|github)\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/[^\s|,)]*)?", re.I)
-_YRS_RE = re.compile(r"(\d{1,2})\+?\s*(?:years?|yrs?)\b", re.I)
-_YEAR_RANGE_RE = re.compile(r"\b(199\d|20[0-2]\d)\s*(?:-|–|—|to)\s*(present|current|now|199\d|20[0-2]\d)\b", re.I)
+_YRS_RE = re.compile(r"(?:nearly|almost|over|about|~|approx\.?\s*)?\s*(\d{1,2})\+?\s*(?:years?|yrs?)\b", re.I)
+_EXPLICIT_EXP_RE = re.compile(
+    r"(?:nearly|almost|over|about|~|approx\.?\s*)?\s*(\d{1,2})\+?\s*(?:years?|yrs?)(?:\s+of)?(?:\s+[a-z/&-]+){0,3}\s+experience\b",
+    re.I,
+)
+_MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_MONTH_WORD = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+_MONTH_YEAR_RANGE_RE = re.compile(
+    rf"\b(?:({_MONTH_WORD})\.?\s+)?(199\d|20[0-2]\d)\s*(?:-|–|—|to)\s*(present|current|now|ongoing|(?:({_MONTH_WORD})\.?\s+)?(199\d|20[0-2]\d))\b",
+    re.I,
+)
+_YEAR_RANGE_RE = re.compile(r"\b(199\d|20[0-2]\d)\s*(?:-|–|—|to)\s*(present|current|now|ongoing|199\d|20[0-2]\d)\b", re.I)
+_DATE_OR_STATUS_ONLY_RE = re.compile(
+    rf"^(?:present|current|now|ongoing|to|full[\s-]time|part[\s-]time|internship|intern|remote|hybrid|onsite|{_MONTH_WORD}\.?|\d{{4}}|\s|[-–—/|,·•⋄])+$",
+    re.I,
+)
+_BULLET_PREFIX_RE = re.compile(r"^[•\-\*▪‣▸◦]+\s*")
 
 _KNOWN_LOCATIONS = {
     "bengaluru", "bangalore", "india", "pune", "hyderabad", "chennai", "mumbai",
@@ -40,7 +60,19 @@ _SECTION_HEADERS = {
     "skills": {"skills", "technical skills", "core skills", "core competencies", "technologies", "tools & technologies", "tech stack", "key skills"},
     "experience": {"experience", "work experience", "professional experience", "employment", "employment history", "career history", "work history"},
     "education": {"education", "academic background", "academics", "qualifications"},
-    "projects": {"projects", "key projects", "selected projects", "personal projects"},
+    "projects": {
+        "projects",
+        "key projects",
+        "selected projects",
+        "personal projects",
+        "research & projects",
+        "research and projects",
+        "academic projects",
+        "selected research",
+        "engineering projects",
+        "projects & research",
+        "publications & projects",
+    },
     "certifications": {"certifications", "certificates", "licenses", "awards", "licenses & certifications"},
 }
 
@@ -402,6 +434,351 @@ def _extract_pdf_page_layout_aware(page: Any) -> str:
     return "\n".join(_group_words_into_lines(words))
 
 
+def _normalize_profile_url(url: str | None) -> str:
+    s = (url or "").strip().rstrip(".,;)")
+    if not s:
+        return ""
+    if s.lower().startswith("mailto:"):
+        return ""
+    if not s.lower().startswith(("http://", "https://")):
+        s = f"https://{s}"
+    # Upgrade http linkedin/github to https cleanly
+    s = re.sub(r"^http://((?:www\.)?(?:linkedin|github)\.com/)", r"https://\1", s, flags=re.I)
+    return s
+
+
+def extract_pdf_links(raw: bytes, filename: str = "resume.pdf") -> list[str]:
+    """Extract clickable hyperlink URIs from PDF annotations (captures icon-only LinkedIn/GitHub links)."""
+    fn = (filename or "").lower()
+    if not (fn.endswith(".pdf") or raw.startswith(b"%PDF-")):
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(uri: Any) -> None:
+        norm = _normalize_profile_url(str(uri or ""))
+        if norm and norm.lower() not in seen:
+            seen.add(norm.lower())
+            found.append(norm)
+
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(io.BytesIO(raw)) as pdf:
+            for page in pdf.pages[:12]:
+                for link in getattr(page, "hyperlinks", None) or []:
+                    if isinstance(link, dict) and link.get("uri"):
+                        _add(link["uri"])
+    except Exception:
+        pass
+
+    if not found:
+        try:
+            reader = PdfReader(io.BytesIO(raw))
+            for page in reader.pages[:12]:
+                for annot in page.get("/Annots") or []:
+                    try:
+                        obj = annot.get_object()
+                        action = obj.get("/A")
+                        if action and action.get("/URI"):
+                            _add(action.get("/URI"))
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+    return found
+
+
+def _is_date_or_status_token(text: str) -> bool:
+    s = (text or "").strip()
+    if not s:
+        return True
+    if _DATE_OR_STATUS_ONLY_RE.fullmatch(s):
+        return True
+    if s.lower() in ("present", "current", "now", "ongoing", "tbd"):
+        return True
+    return False
+
+
+def _strip_date_tokens(text: str) -> str:
+    cleaned = _MONTH_YEAR_RANGE_RE.sub("", text or "")
+    cleaned = _YEAR_RANGE_RE.sub("", cleaned)
+    cleaned = re.sub(rf"\b{_MONTH_WORD}\.?\s+(?:199\d|20[0-2]\d)\b", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s*[|•·⋄–—-]+\s*$", "", cleaned)
+    cleaned = re.sub(r"^\s*[|•·⋄–—-]+\s*", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip(" ,|•·⋄-–—")
+
+
+def _extract_location_from_line(text: str) -> tuple[str, str]:
+    """Split a trailing known city/country location from a company/role header line."""
+    s = (text or "").strip()
+    for city_tok in (
+        "Bengaluru, India", "Bangalore, India", "Hyderabad, India", "Pune, India",
+        "Chennai, India", "Mumbai, India", "New Delhi, India", "Delhi, India",
+        "Noida, India", "Gurgaon, India", "Gurugram, India", "Kochi, India",
+        "Trivandrum, India", "Thiruvananthapuram, India",
+        "Bengaluru", "Bangalore", "Hyderabad", "Pune", "Chennai", "Mumbai",
+        "New Delhi", "Noida", "Gurgaon", "Gurugram", "Kochi", "Trivandrum",
+        "Dubai, UAE", "Abu Dhabi, UAE", "Dubai", "Abu Dhabi",
+        "London, UK", "London", "San Francisco, CA", "New York, NY", "Seattle, WA",
+        "Remote", "Hybrid",
+    ):
+        pat = re.compile(rf"(?:\s*[|•·⋄,\-–—]\s*|\s+){re.escape(city_tok)}\s*$", re.I)
+        if pat.search(s):
+            left = pat.sub("", s).strip(" |•·⋄,-–—")
+            if left:
+                return left, city_tok
+    return s, ""
+
+
+def _merge_intervals_months(intervals: list[tuple[int, int]]) -> int:
+    if not intervals:
+        return 0
+    ordered = sorted(intervals)
+    cur_s, cur_e = ordered[0]
+    total = 0
+    for s, e in ordered[1:]:
+        if s <= cur_e + 1:
+            cur_e = max(cur_e, e)
+        else:
+            total += max(1, cur_e - cur_s + 1)
+            cur_s, cur_e = s, e
+    total += max(1, cur_e - cur_s + 1)
+    return total
+
+
+def _repair_experience_item(item: dict[str, Any], fallback_title: str = "") -> dict[str, Any] | None:
+    company = _strip_date_tokens(str(item.get("company") or ""))
+    title = _strip_date_tokens(str(item.get("title") or ""))
+    dates = str(item.get("dates") or "").strip()
+    location = str(item.get("location") or "").strip()
+    bullets = [str(b).strip() for b in (item.get("bullets") or []) if str(b).strip()][:5]
+
+    if _is_date_or_status_token(company):
+        company = ""
+    if _is_date_or_status_token(title):
+        title = fallback_title
+    if not company and not title:
+        return None
+    if not dates:
+        sd = str(item.get("start_date") or "").strip()
+        ed = str(item.get("end_date") or "").strip()
+        dates = f"{sd} – {ed}".strip(" –-") if (sd or ed) else ""
+    return {
+        "company": company[:100] or "Previous Company",
+        "title": (title or fallback_title)[:120],
+        "dates": dates[:60],
+        "location": location[:80],
+        "bullets": bullets,
+    }
+
+
+def _parse_experiences_deterministic(exp_lines: list[str], headline: str, default_loc: str) -> list[dict[str, Any]]:
+    """Parse multi-line company/role/date/bullet experience blocks without ever turning 'Present' into company."""
+    results: list[dict[str, Any]] = []
+    cur_company = ""
+    cur_role = ""
+    cur_location = default_loc
+    pending_roles: list[dict[str, Any]] = []
+
+    def _flush_pending() -> None:
+        nonlocal pending_roles
+        for r in pending_roles:
+            repaired = _repair_experience_item(r, headline)
+            if repaired:
+                results.append(repaired)
+        pending_roles = []
+
+    for raw_ln in exp_lines:
+        ln = re.sub(r"\s+", " ", raw_ln).strip()
+        if not ln:
+            continue
+        if _BULLET_PREFIX_RE.match(ln):
+            btxt = _BULLET_PREFIX_RE.sub("", ln).strip()
+            if pending_roles:
+                pending_roles[0]["bullets"].append(btxt)
+            elif results:
+                results[-1]["bullets"].append(btxt)
+            continue
+
+        # Continuation line of previous wrapped bullet (starts lowercase or lacks date/company markers)
+        if pending_roles and pending_roles[0]["bullets"] and not _MONTH_YEAR_RANGE_RE.search(ln) and (
+            ln[0].islower() or len(ln.split()) >= 7 or ln.endswith(".")
+        ):
+            pending_roles[0]["bullets"][-1] = f"{pending_roles[0]['bullets'][-1]} {ln}".strip()
+            continue
+
+        # Explicit "Role at Company | Dates" style
+        if " at " in ln.lower() and not _MONTH_YEAR_RANGE_RE.search(ln.split(" at ")[0]):
+            dm = _MONTH_YEAR_RANGE_RE.search(ln) or _YEAR_RANGE_RE.search(ln)
+            dstr = dm.group(0) if dm else ""
+            core = _strip_date_tokens(ln)
+            parts = re.split(r"\s+at\s+", core, maxsplit=1, flags=re.I)
+            if len(parts) == 2:
+                _flush_pending()
+                comp_part, loc_part = _extract_location_from_line(parts[1])
+                pending_roles.append({
+                    "company": comp_part,
+                    "title": parts[0].strip(),
+                    "dates": dstr,
+                    "location": loc_part or cur_location,
+                    "bullets": [],
+                })
+                cur_company = comp_part
+                if loc_part:
+                    cur_location = loc_part
+                continue
+
+        # Pipe-separated line: "Company | Location" or "Title | Company | Dates"
+        if "|" in ln:
+            segs = [s.strip() for s in ln.split("|") if s.strip()]
+            dm = _MONTH_YEAR_RANGE_RE.search(ln) or _YEAR_RANGE_RE.search(ln)
+            if dm and len(segs) >= 2:
+                left = _strip_date_tokens(" ".join(segs[:-1]))
+                if _is_date_or_status_token(segs[-1]):
+                    # "Senior Engineer | June 2025 – Present"
+                    if not cur_company:
+                        cur_company, cur_location = _extract_location_from_line(left)
+                    pending_roles.append({
+                        "company": cur_company,
+                        "title": left,
+                        "dates": dm.group(0),
+                        "location": cur_location,
+                        "bullets": [],
+                    })
+                    continue
+            elif len(segs) == 2 and _is_contact_or_location_only(segs[1]) and not _is_date_or_status_token(segs[0]):
+                _flush_pending()
+                cur_company = _strip_date_tokens(segs[0])
+                cur_role = ""
+                cur_location = segs[1]
+                continue
+            elif len(segs) == 2 and not dm and not _is_date_or_status_token(segs[0]) and not _is_date_or_status_token(segs[1]):
+                _flush_pending()
+                if any(w in segs[0].lower() for w in ("engineer", "developer", "intern", "architect", "manager", "analyst", "designer", "lead", "scientist", "specialist")):
+                    cur_role = _strip_date_tokens(segs[0])
+                    cur_company = _strip_date_tokens(segs[1])
+                else:
+                    cur_company = _strip_date_tokens(segs[0])
+                    cur_role = _strip_date_tokens(segs[1])
+                continue
+
+        dm = _MONTH_YEAR_RANGE_RE.search(ln) or _YEAR_RANGE_RE.search(ln)
+        if dm:
+            dstr = dm.group(0).strip()
+            before_date = ln[: dm.start()].strip(" |•·⋄,-–—")
+            after_date = ln[dm.end() :].strip(" |•·⋄,-–—")
+            role_txt = _strip_date_tokens(before_date or after_date)
+            # Strip trailing company location if attached
+            if not cur_company and "," in role_txt:
+                role_txt, maybe_loc = _extract_location_from_line(role_txt)
+                if maybe_loc:
+                    cur_location = maybe_loc
+            # Distinguish company+role on same line vs role-under-company
+            if " – " in role_txt or " — " in role_txt or " - " in role_txt:
+                sub_parts = [p.strip() for p in re.split(r"\s+[–—-]\s+", role_txt) if p.strip()]
+                if len(sub_parts) == 2 and not _is_date_or_status_token(sub_parts[0]) and not _is_date_or_status_token(sub_parts[1]):
+                    if any(w in sub_parts[0].lower() for w in ("engineer", "developer", "intern", "architect", "manager", "analyst", "designer", "lead", "scientist")):
+                        role_txt, cur_company = sub_parts[0], sub_parts[1]
+                    else:
+                        cur_company, role_txt = sub_parts[0], sub_parts[1]
+            if not _is_date_or_status_token(role_txt):
+                pending_roles.append({
+                    "company": cur_company or "Previous Company",
+                    "title": role_txt,
+                    "dates": dstr,
+                    "location": cur_location,
+                    "bullets": [],
+                })
+                cur_role = ""
+                continue
+            if cur_company or cur_role:
+                # Standalone date line (e.g. "2021 - Present" right below "Title | Company")
+                pending_roles.append({
+                    "company": cur_company or "Previous Company",
+                    "title": cur_role or headline,
+                    "dates": dstr,
+                    "location": cur_location,
+                    "bullets": [],
+                })
+                cur_role = ""
+                continue
+
+        # Line without a date: likely a company + location heading (e.g. "Tata Elxsi Bengaluru, India")
+        if not _is_contact_or_location_only(ln) and not _is_date_or_status_token(ln) and len(ln.split()) <= 10:
+            _flush_pending()
+            comp_name, loc_name = _extract_location_from_line(ln)
+            if comp_name and not _is_date_or_status_token(comp_name):
+                cur_company = comp_name
+                cur_role = ""
+                if loc_name:
+                    cur_location = loc_name
+            continue
+
+    _flush_pending()
+    # Keep bullets attached cleanly (max 5 per role)
+    return results[:8]
+
+
+def _parse_projects_deterministic(proj_lines: list[str]) -> list[dict[str, Any]]:
+    """Parse bulleted or titled project/research entries including wrapped continuation lines."""
+    if not proj_lines:
+        return []
+    raw_entries: list[str] = []
+    for raw_ln in proj_lines:
+        ln = re.sub(r"\s+", " ", raw_ln).strip()
+        if not ln:
+            continue
+        if _BULLET_PREFIX_RE.match(ln):
+            raw_entries.append(_BULLET_PREFIX_RE.sub("", ln).strip())
+        elif raw_entries:
+            # Wrap continuation line onto active project entry
+            raw_entries[-1] = f"{raw_entries[-1]} {ln}".strip()
+        else:
+            raw_entries.append(ln)
+
+    projects: list[dict[str, Any]] = []
+    for entry in raw_entries:
+        if len(entry) < 6:
+            continue
+        if ":" in entry and entry.index(":") <= 100:
+            name_part, desc_part = entry.split(":", 1)
+            name = name_part.strip(" •-*–—")
+            desc = desc_part.strip()
+        else:
+            name = entry[:90].strip()
+            desc = entry
+        tech_stack = ""
+        m_stack = re.search(r"\(([^)]{2,48})\)\s*$", name)
+        if m_stack and not re.fullmatch(r"\d{4}", m_stack.group(1).strip()):
+            tech_stack = m_stack.group(1).strip()
+        if name:
+            proj_obj: dict[str, Any] = {"name": name[:120], "description": desc[:600]}
+            if tech_stack:
+                proj_obj["tech_stack"] = tech_stack
+            projects.append(proj_obj)
+    return projects[:10]
+
+
+def _parse_education_deterministic(edu_lines: list[str]) -> list[dict[str, Any]]:
+    edus: list[dict[str, Any]] = []
+    for raw_ln in edu_lines[:4]:
+        ln = re.sub(r"\s+", " ", raw_ln).strip()
+        if not ln:
+            continue
+        dm = _YEAR_RANGE_RE.search(ln)
+        dates = dm.group(0).strip() if dm else ""
+        clean = _strip_date_tokens(ln)
+        if not clean or _is_contact_or_location_only(clean):
+            continue
+        if "," in clean:
+            deg, inst = clean.split(",", 1)
+            edus.append({"degree": deg.strip()[:120], "institution": inst.strip()[:120], "dates": dates})
+        else:
+            edus.append({"degree": clean[:120], "institution": "", "dates": dates})
+    return edus
+
+
 def extract_text_layout_aware(raw: bytes, filename: str) -> str:
     fn = (filename or "").lower()
     if fn.endswith(".pdf") or raw.startswith(b"%PDF-"):
@@ -473,24 +850,71 @@ def sanitize_headline_candidate(headline: str | None, fallback: str) -> str:
     return clean
 
 
-def _infer_domain_label(text_lower: str) -> str:
-    if any(k in text_lower for k in ("infotainment", "canoe", "capl", "autosar", "automotive", "aaos", "carplay", "android auto", "hil", "ecu", "can bus", "flexray", "aspice", "iso 26262")):
-        return "Automotive & Embedded"
-    if any(k in text_lower for k in ("5g", "3gpp", "openran", "volte", "core network")):
-        return "Telecom & 5G"
-    if any(k in text_lower for k in ("figma", "design systems", "user research", "wireframing", "ui/ux", "ux design", "product designer", "usability testing", "sketch", "framer")):
-        return "Product & Design"
-    if any(k in text_lower for k in ("verilog", "systemverilog", "vhdl", "asic", "fpga", "rtl", "ros2", "robotics", "gazebo", "slam", "lidar", "pcb")):
-        return "Hardware & Semiconductor"
-    if any(k in text_lower for k in ("pytorch", "tensorflow", "llm", "rag", "pgvector", "vllm", "onnx", "machine learning", "data engineer", "airflow", "snowflake")):
-        return "AI & Data"
-    if any(k in text_lower for k in ("kubernetes", "terraform", "devops", "sre", "ci/cd", "helm", "istio", "ansible")):
-        return "Cloud & DevOps"
-    if any(k in text_lower for k in ("financial modeling", "meddpicc", "salesforce", "arr quota", "account executive", "sap", "forecasting")):
-        return "Finance & Business"
-    if any(k in text_lower for k in ("fastapi", "django", "react", "typescript", "node.js", "distributed systems", "microservices", "postgresql", "spring boot", "software engineer")):
-        return "Software Engineering"
-    return "General"
+def _infer_domain_label(
+    text_lower: str,
+    *,
+    headline_lower: str = "",
+    experience_lower: str = "",
+    skills_lower: str = "",
+) -> str:
+    """Weighted domain scoring so degree/project terms (e.g. M.Tech Robotics) don't override current role (Cloud & DevOps)."""
+    domain_terms: dict[str, tuple[str, ...]] = {
+        "Automotive & Embedded": (
+            "infotainment", "canoe", "capl", "autosar", "automotive", "aaos",
+            "carplay", "android auto", "hil", "ecu", "can bus", "flexray", "aspice", "iso 26262",
+        ),
+        "Telecom & 5G": ("5g", "3gpp", "openran", "volte", "core network", "open5gs", "openairinterface"),
+        "Product & Design": (
+            "figma", "design systems", "user research", "wireframing", "ui/ux",
+            "ux design", "product designer", "usability testing", "sketch", "framer",
+        ),
+        "Hardware & Semiconductor": (
+            "verilog", "systemverilog", "vhdl", "asic", "fpga", "rtl", "vlsi", "semiconductor", "pcb",
+        ),
+        "AI & Data": (
+            "pytorch", "tensorflow", "llm", "rag", "pgvector", "vllm", "onnx",
+            "data engineer", "airflow", "snowflake",
+        ),
+        "Cloud & DevOps": (
+            "cloud & devops", "cloud and devops", "devops", "sre", "site reliability",
+            "kubernetes", "terraform", "ansible", "docker", "ci/cd", "helm", "istio",
+            "openstack", "kvm", "aws", "azure", "gcp", "linux", "automation engineer",
+        ),
+        "Finance & Business": (
+            "financial modeling", "meddpicc", "salesforce", "arr quota", "account executive", "sap", "forecasting",
+        ),
+        "Software Engineering": (
+            "fastapi", "django", "react", "typescript", "node.js", "distributed systems",
+            "microservices", "postgresql", "spring boot", "software engineer",
+        ),
+    }
+
+    def _hit(term: str, blob: str) -> bool:
+        if not blob:
+            return False
+        if len(term) <= 4 or term.replace(" ", "").isalnum():
+            if len(term) <= 4:
+                return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", blob))
+        return term in blob
+
+    scores: dict[str, int] = {}
+    for label, terms in domain_terms.items():
+        sc = 0
+        for t in terms:
+            if _hit(t, headline_lower):
+                sc += 6
+            if _hit(t, experience_lower):
+                sc += 3
+            if _hit(t, skills_lower):
+                sc += 2
+            if _hit(t, text_lower):
+                sc += 1
+        scores[label] = sc
+
+    best_label = max(scores, key=lambda k: scores[k])
+    if scores[best_label] <= 0:
+        return "General"
+    return best_label
 
 
 def _infer_seniority(years_exp: int | None, text_lower: str) -> str:
@@ -498,6 +922,8 @@ def _infer_seniority(years_exp: int | None, text_lower: str) -> str:
         return "staff_principal"
     if re.search(r"\b(vp|vice president|head of|director)\b", text_lower):
         return "lead_exec"
+    if years_exp is not None and years_exp <= 2:
+        return "junior" if years_exp <= 1 else "mid"
     if "senior" in text_lower or (years_exp is not None and years_exp >= 4):
         return "senior"
     if "junior" in text_lower or "intern" in text_lower or (years_exp is not None and years_exp <= 1):
@@ -555,24 +981,44 @@ def _extract_locations(text_blob: str) -> list[str]:
     return locs[:4]
 
 
-def _compute_years_from_dates(text_blob: str) -> int | None:
-    yrs_matches = [int(y) for y in _YRS_RE.findall(text_blob) if 0 <= int(y) <= 45]
-    explicit = max(yrs_matches) if yrs_matches else None
+def _compute_years_from_dates(text_blob: str, *, summary_text: str = "", exp_text: str = "") -> int | None:
+    # 1. Explicit experience phrase in summary ("nearly 2 years experience" -> 2) takes highest precedence!
+    explicit_phrases = [int(y) for y in _EXPLICIT_EXP_RE.findall(summary_text or text_blob[:900]) if 0 <= int(y) <= 45]
+    if explicit_phrases:
+        return max(explicit_phrases)
 
-    cur_year = datetime.now(UTC).year
-    spans: list[tuple[int, int]] = []
-    for s_raw, e_raw in _YEAR_RANGE_RE.findall(text_blob):
-        sy = int(s_raw)
-        ey = cur_year if e_raw.lower() in ("present", "current", "now") else int(e_raw)
-        if 1990 <= sy <= ey <= cur_year + 1:
-            spans.append((sy, ey))
-    if spans:
-        span_yrs = max(e for _, e in spans) - min(s for s, _ in spans)
-        if 0 < span_yrs <= 40:
-            if explicit is None:
-                return span_yrs
-            return max(explicit, min(span_yrs, explicit + 4))
-    return explicit
+    # 2. Month-accurate non-overlapping work-experience ranges (NEVER include Education years like 2018-2022!)
+    now = datetime.now(UTC)
+    cur_idx = now.year * 12 + now.month
+    work_blob = exp_text.strip()
+    if work_blob:
+        intervals: list[tuple[int, int]] = []
+        for sm, sy_s, end_full, em, ey_s in _MONTH_YEAR_RANGE_RE.findall(work_blob):
+            sy = int(sy_s)
+            if sy < 1990 or sy > now.year + 1:
+                continue
+            s_month = _MONTH_MAP.get((sm or "").lower(), 1)
+            s_idx = sy * 12 + s_month
+            if end_full.lower() in ("present", "current", "now", "ongoing"):
+                e_idx = cur_idx
+            else:
+                ey = int(ey_s)
+                e_month = _MONTH_MAP.get((em or "").lower(), 12 if not sm else s_month)
+                e_idx = ey * 12 + e_month
+            if s_idx <= e_idx <= cur_idx + 12:
+                intervals.append((s_idx, min(e_idx, cur_idx)))
+        if intervals:
+            total_months = _merge_intervals_months(intervals)
+            yrs_rounded = max(0, round(total_months / 12.0))
+            if 0 < yrs_rounded <= 45:
+                return yrs_rounded
+
+    # 3. Fallback: explicit "N years" mention inside summary/header
+    yrs_matches = [int(y) for y in _YRS_RE.findall(summary_text or text_blob[:900]) if 0 <= int(y) <= 45]
+    if yrs_matches:
+        return max(yrs_matches)
+
+    return None
 
 
 def _split_sections(lines: list[str]) -> dict[str, list[str]]:
@@ -581,7 +1027,7 @@ def _split_sections(lines: list[str]) -> dict[str, list[str]]:
     for ln in lines:
         norm = re.sub(r"[:\-–—_]+$", "", ln).strip().lower()
         matched_sec = None
-        if len(norm) <= 32:
+        if len(norm) <= 44:
             for sec, keys in _SECTION_HEADERS.items():
                 if norm in keys:
                     matched_sec = sec
@@ -594,30 +1040,52 @@ def _split_sections(lines: list[str]) -> dict[str, list[str]]:
     return sections
 
 
-def extract_resume_deterministic(raw_text: str, user_name: str, user_email: str) -> dict[str, Any]:
+def extract_resume_deterministic(
+    raw_text: str,
+    user_name: str,
+    user_email: str,
+    *,
+    pdf_links: list[str] | None = None,
+) -> dict[str, Any]:
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines() if ln.strip()]
     text_blob = "\n".join(lines)
     text_lower = text_blob.lower()
+    sections = _split_sections(lines)
+
+    header_text = "\n".join(sections.get("header", []))
+    sum_lines = [ln for ln in sections.get("summary", []) if not _is_contact_or_location_only(ln)]
+    summary_text = " ".join(sum_lines)
+    exp_lines = sections.get("experience", [])
+    exp_text = "\n".join(exp_lines)
+    skills_text = "\n".join(sections.get("skills", []))
 
     email_m = _EMAIL_RE.search(text_blob)
-    phone_m = _PHONE_RE.search(text_blob)
-    li_m = _LINKEDIN_RE.search(text_blob)
-    gh_m = _GITHUB_RE.search(text_blob)
-    port_m = _PORTFOLIO_RE.search(text_blob)
+    phone_m = _PHONE_RE.search(header_text or text_blob)
+    li_raw = (_LINKEDIN_RE.search(text_blob).group(0) if _LINKEDIN_RE.search(text_blob) else "")
+    gh_raw = (_GITHUB_RE.search(text_blob).group(0) if _GITHUB_RE.search(text_blob) else "")
+    port_raw = (_PORTFOLIO_RE.search(text_blob).group(0) if _PORTFOLIO_RE.search(text_blob) else "")
 
-    years_exp = _compute_years_from_dates(text_blob)
-    domain = _infer_domain_label(text_lower)
-    seniority = _infer_seniority(years_exp, text_lower)
-    skills = _extract_skills_multi_domain(text_lower)
-    locations = _extract_locations(text_blob)
-    sections = _split_sections(lines)
+    for link in pdf_links or []:
+        ln_l = link.lower()
+        if "linkedin.com/in/" in ln_l and not li_raw:
+            li_raw = link
+        elif "github.com/" in ln_l and not gh_raw:
+            gh_raw = link
+        elif not port_raw and "linkedin.com" not in ln_l and "github.com" not in ln_l:
+            port_raw = link
+
+    linkedin_url = _normalize_profile_url(li_raw)
+    github_url = _normalize_profile_url(gh_raw)
+    portfolio_url = _normalize_profile_url(port_raw)
+
+    years_exp = _compute_years_from_dates(text_blob, summary_text=summary_text, exp_text=exp_text)
 
     # Full name: first clean header line (no digits, no @, no location-only)
     full_name = user_name
     for ln in sections.get("header", [])[:3]:
         if (
-            2 <= len(ln.split()) <= 4
-            and len(ln) <= 44
+            2 <= len(ln.split()) <= 5
+            and len(ln) <= 48
             and not any(c.isdigit() for c in ln)
             and "@" not in ln
             and "http" not in ln.lower()
@@ -626,72 +1094,90 @@ def extract_resume_deterministic(raw_text: str, user_name: str, user_email: str)
             full_name = ln
             break
 
-    # Headline: search header lines AFTER name, skipping phones/emails/urls/cities!
-    fallback_headline = DOMAIN_ROLE_SUGGESTIONS.get(domain, DOMAIN_ROLE_SUGGESTIONS["General"])[0]
-    headline = fallback_headline
+    # Extract locations from header first (avoids pulling university cities before home city)
+    locations = _extract_locations(header_text or text_blob)
+    if not locations:
+        locations = _extract_locations(text_blob)
+
+    # Pre-parse experiences & headline cleanly before domain inference so current title drives domain!
+    experiences = _parse_experiences_deterministic(exp_lines, "", locations[0] if locations else "")
+
+    header_headline = ""
     for ln in sections.get("header", [])[:8]:
         if ln == full_name:
             continue
         cand = sanitize_headline_candidate(ln, "")
         if cand and len(cand.split()) <= 10:
-            headline = cand
+            header_headline = cand
             break
 
-    # Summary
-    sum_lines = [ln for ln in sections.get("summary", []) if not _is_contact_or_location_only(ln)]
-    if sum_lines:
-        summary = " ".join(sum_lines)[:420]
-    else:
-        summary = f"{headline} with experience in {', '.join(skills[:5]) or domain}."
+    summary_headline = ""
+    if summary_text:
+        m_role = re.match(
+            r"^([A-Za-z0-9,&/ +\-]{4,68}?(?:Engineer|Developer|Architect|Designer|Manager|Analyst|Scientist|Lead|Specialist|Researcher))\b",
+            summary_text.strip(),
+            re.I,
+        )
+        if m_role:
+            summary_headline = sanitize_headline_candidate(m_role.group(1), "")
 
-    # Skills (also parse comma/pipe-separated items inside SKILLS section)
+    exp_headline = experiences[0]["title"] if experiences and experiences[0].get("title") else ""
+
+    headline_for_domain = " ".join(x for x in (header_headline, exp_headline, summary_headline) if x).lower()
+    domain = _infer_domain_label(
+        text_lower,
+        headline_lower=headline_for_domain,
+        experience_lower=exp_text.lower(),
+        skills_lower=skills_text.lower(),
+    )
+    fallback_headline = DOMAIN_ROLE_SUGGESTIONS.get(domain, DOMAIN_ROLE_SUGGESTIONS["General"])[0]
+    headline = header_headline or exp_headline or summary_headline or fallback_headline
+
+    # Backfill empty experience titles with chosen headline
+    for e in experiences:
+        if not e.get("title"):
+            e["title"] = headline
+
+    seniority = _infer_seniority(years_exp, f"{headline} {exp_text}".lower())
+    skills_blob = "\n".join(x for x in (skills_text, exp_text, summary_text) if x.strip()).lower() or text_lower
+    skills = _extract_skills_multi_domain(skills_blob)
+
+    # Also capture clean comma/pipe-separated items inside SKILLS section
+    _skill_cat_re = re.compile(
+        r"^(?:programming(?:\s*&\s*web)?|languages?|automation(?:\s*&\s*iac)?|ai\s*(?:&|and)\s*ml(?:\s+engineering)?|cloud(?:\s*&\s*systems)?|diagnostics(?:\s*&\s*robotics)?|frameworks?|tools?|databases?|devops|testing|frontend|backend|infrastructure)\s*[:\-]?\s+",
+        re.I,
+    )
     if sections.get("skills"):
-        for ln in sections["skills"][:8]:
-            for tok in re.split(r"[,|•·;]+", re.sub(r"^[A-Za-z &/]+:\s*", "", ln)):
-                tok_c = tok.strip(" -•*")
-                if 2 <= len(tok_c) <= 32 and tok_c.lower() not in {s.lower() for s in skills} and not _is_contact_or_location_only(tok_c):
-                    if len(skills) < 15:
+        for ln in sections["skills"][:10]:
+            cleaned_ln = _skill_cat_re.sub("", ln).strip()
+            for tok in re.split(r"[,|•·;]+", cleaned_ln):
+                tok_c = _skill_cat_re.sub("", tok).strip(" -•*")
+                if (
+                    2 <= len(tok_c) <= 32
+                    and "&" not in tok_c
+                    and tok_c.lower() not in {s.lower() for s in skills}
+                    and not _is_contact_or_location_only(tok_c)
+                ):
+                    if len(skills) < 20:
                         skills.append(tok_c)
 
-    # Experiences from EXPERIENCE section
-    exp_lines = sections.get("experience", [])
-    bullets = [ln.lstrip("-•* ").strip() for ln in exp_lines if ln.startswith(("-", "•", "*")) and len(ln) > 14][:6]
-    if not bullets:
-        bullets = [ln.lstrip("-•* ").strip() for ln in lines if ln.startswith(("-", "•", "*")) and len(ln) > 16][:6]
-    experiences: list[dict[str, Any]] = []
-    if exp_lines or bullets:
-        company_guess = "Previous Company"
-        role_guess = headline
-        dates_guess = f"{years_exp or 3}+ yrs"
-        for ln in exp_lines[:6]:
-            if ln.startswith(("-", "•", "*")):
-                continue
-            dm = _YEAR_RANGE_RE.search(ln)
-            if dm:
-                dates_guess = dm.group(0)
-            parts = [p.strip() for p in re.split(r"\s*[|–—•]\s*|\s+at\s+", ln) if p.strip()]
-            if len(parts) >= 2 and not _is_contact_or_location_only(parts[0]):
-                role_guess = sanitize_headline_candidate(parts[0], headline)[:80]
-                company_guess = parts[1][:80]
-                break
-        experiences.append(
-            {
-                "company": company_guess,
-                "location": locations[0] if locations else "",
-                "title": role_guess,
-                "dates": dates_guess,
-                "bullets": bullets[:4],
-            }
-        )
+    if sum_lines:
+        summary = summary_text[:500]
+    else:
+        summary = f"{headline} with experience in {', '.join(skills[:5]) or domain}."
 
     edu_lines = sections.get("education", []) or [
         ln for ln in lines if any(k in ln.lower() for k in ("b.s.", "b.tech", "b.e.", "m.s.", "m.tech", "bachelor", "master", "university", "institute of technology"))
     ]
-    education = [{"degree": ln[:120], "institution": "", "dates": ""} for ln in edu_lines[:2] if not _is_contact_or_location_only(ln)]
+    education = _parse_education_deterministic(edu_lines)
+    projects = _parse_projects_deterministic(sections.get("projects", []))
 
     target_roles = list(DOMAIN_ROLE_SUGGESTIONS.get(domain, DOMAIN_ROLE_SUGGESTIONS["General"]))
-    if headline and headline.lower() not in {r.lower() for r in target_roles}:
-        target_roles = [headline] + target_roles[:3]
+    clean_primary = re.sub(r"\s*\([^)]*\)", "", headline).strip()
+    if clean_primary and clean_primary.lower() not in {r.lower() for r in target_roles}:
+        target_roles = [headline] + target_roles[:4]
+    elif headline and headline.lower() not in {r.lower() for r in target_roles}:
+        target_roles = [headline] + target_roles[:4]
 
     return {
         "full_name": full_name,
@@ -700,20 +1186,20 @@ def extract_resume_deterministic(raw_text: str, user_name: str, user_email: str)
         "domain": domain,
         "years_experience": years_exp,
         "seniority_band": seniority,
-        "skills": skills[:15],
+        "skills": skills[:18],
         "target_roles": target_roles[:5],
         "preferred_locations": locations,
         "experiences": experiences,
         "education": education,
-        "projects": [],
-        "certifications": [ln[:100] for ln in sections.get("certifications", [])[:4]],
+        "projects": projects,
+        "certifications": [ln[:120] for ln in sections.get("certifications", [])[:6]],
         "contact_links": {
             "email": email_m.group(0) if email_m else user_email,
             "phone": phone_m.group(0).strip() if phone_m else "",
             "city": locations[0] if locations else "",
-            "linkedin_url": li_m.group(0) if li_m else "",
-            "github_url": gh_m.group(0) if gh_m else "",
-            "portfolio_url": port_m.group(0) if port_m else "",
+            "linkedin_url": linkedin_url,
+            "github_url": github_url,
+            "portfolio_url": portfolio_url,
         },
         "raw_chars": len(raw_text),
         "parser_used": "deterministic_layout",
@@ -725,10 +1211,11 @@ async def parse_resume_with_llm(
     *,
     user: User,
     raw_text: str,
+    pdf_links: list[str] | None = None,
     completion_fn: Any = None,
 ) -> dict[str, Any]:
     """Run deterministic baseline + hiredot-fast GBNF extraction (rate-limited 3/day/user for non-lab onboarding)."""
-    baseline = extract_resume_deterministic(raw_text, user.full_name, user.email)
+    baseline = extract_resume_deterministic(raw_text, user.full_name, user.email, pdf_links=pdf_links)
     settings = get_settings()
 
     if completion_fn is None:
@@ -788,19 +1275,21 @@ async def parse_resume_with_llm(
     if not locs:
         locs = baseline["preferred_locations"]
 
-    exps = [
-        {
-            "company": e.company.strip(),
-            "title": e.title.strip() or clean_headline,
-            "start_date": e.start_date.strip(),
-            "end_date": e.end_date.strip(),
-            "location": e.location.strip(),
-            "dates": f"{e.start_date.strip()} - {e.end_date.strip() or 'Present'}".strip(" -"),
-            "bullets": [b.strip() for b in e.bullets if b.strip()][:4],
-        }
-        for e in (parsed_obj.experiences or [])
-        if e.company.strip() or e.title.strip()
-    ]
+    exps: list[dict[str, Any]] = []
+    for e in (parsed_obj.experiences or []):
+        rep = _repair_experience_item(
+            {
+                "company": e.company,
+                "title": e.title,
+                "start_date": e.start_date,
+                "end_date": e.end_date,
+                "location": e.location,
+                "bullets": e.bullets,
+            },
+            clean_headline,
+        )
+        if rep and rep["company"] != "Previous Company":
+            exps.append(rep)
     if not exps:
         exps = baseline["experiences"]
 
@@ -814,28 +1303,29 @@ async def parse_resume_with_llm(
         {"name": p.name.strip(), "description": p.description.strip()}
         for p in (parsed_obj.projects or [])
         if p.name.strip()
-    ]
+    ] or baseline["projects"]
 
     cl = parsed_obj.contact_links
     contact_links = {
         "email": baseline["contact_links"]["email"],
         "phone": (cl.phone or baseline["contact_links"]["phone"]).strip(),
         "city": (cl.city or baseline["contact_links"]["city"] or (locs[0] if locs else "")).strip(),
-        "linkedin_url": (cl.linkedin_url or baseline["contact_links"]["linkedin_url"]).strip(),
-        "github_url": (cl.github_url or baseline["contact_links"]["github_url"]).strip(),
-        "portfolio_url": (cl.portfolio_url or baseline["contact_links"]["portfolio_url"]).strip(),
+        "linkedin_url": _normalize_profile_url(cl.linkedin_url or baseline["contact_links"]["linkedin_url"]),
+        "github_url": _normalize_profile_url(cl.github_url or baseline["contact_links"]["github_url"]),
+        "portfolio_url": _normalize_profile_url(cl.portfolio_url or baseline["contact_links"]["portfolio_url"]),
     }
+
+    # Prefer baseline years_experience when grounded in explicit summary phrase or work dates (prevents education inflation)
+    resolved_years = baseline["years_experience"]
+    if resolved_years is None and parsed_obj.years_experience is not None:
+        resolved_years = int(parsed_obj.years_experience)
 
     return {
         "full_name": clean_name,
         "headline": clean_headline,
         "summary": (parsed_obj.summary or baseline["summary"]).strip()[:500],
         "domain": clean_domain,
-        "years_experience": (
-            max(int(parsed_obj.years_experience), int(baseline["years_experience"]))
-            if parsed_obj.years_experience is not None and baseline["years_experience"] is not None
-            else (parsed_obj.years_experience if parsed_obj.years_experience is not None else baseline["years_experience"])
-        ),
+        "years_experience": resolved_years,
         "seniority_band": parsed_obj.seniority_band or baseline["seniority_band"],
         "skills": skills_merged,
         "target_roles": target_roles[:5],

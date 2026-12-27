@@ -260,8 +260,8 @@ export function FeedPage() {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search role, skill, or company"
-              aria-label="Search role, skill, or company"
+              placeholder="Search roles or companies"
+              aria-label="Search roles or companies"
               className="w-full h-12 pl-11 pr-9 text-sm bg-surface border border-borderStrong rounded-2xl text-inkPrimary placeholder:text-inkMuted"
             />
             {q && (

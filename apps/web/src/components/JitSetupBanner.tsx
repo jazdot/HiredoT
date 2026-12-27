@@ -46,6 +46,7 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
   const qc = useQueryClient();
   const [dismissed, setDismissed] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
 
   const { data: state } = useQuery({
     queryKey: ["onboarding-state"],
@@ -75,8 +76,14 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
   useEffect(() => {
     if (!state?.profile) return;
     const p = state.profile;
+    const locBlob = `${(p.target_locations || []).join(" ")} ${(p.contact_links_json?.city || "")}`.toLowerCase();
+    const isIndia = /india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurgaon|gurugram|kochi|trivandrum/.test(locBlob);
     if (p.min_salary != null) setMinSalary(String(p.min_salary));
-    if (p.salary_currency) setCurrency(p.salary_currency);
+    if (p.salary_currency) {
+      setCurrency(p.salary_currency === "USD" && isIndia && p.min_salary == null ? "INR" : p.salary_currency);
+    } else if (isIndia) {
+      setCurrency("INR");
+    }
     if (p.notice_period_days != null) setNoticeDays(String(p.notice_period_days));
     if (p.visa_status) setVisaStatus(p.visa_status);
 
@@ -102,12 +109,32 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
   const candSaveMut = useMutation({
     mutationFn: (payload: Parameters<typeof api.patchCandidateOnboarding>[0]) =>
       api.patchCandidateOnboarding(payload),
-    onSuccess: () => {
+    onMutate: () => setSaveErr(null),
+    onSuccess: (resp, vars) => {
       setSheetOpen(false);
+      setSaveErr(null);
+      if (vars.complete_jit_module) {
+        setDismissed(true);
+        qc.setQueryData(["onboarding-state"], (old: typeof state) => {
+          if (!old) return old;
+          const prevList = old.completed_jit_modules || [];
+          const nextList = prevList.includes(vars.complete_jit_module!)
+            ? prevList
+            : [...prevList, vars.complete_jit_module!];
+          return {
+            ...old,
+            completed_jit_modules: nextList,
+            profile: resp?.profile ? resp.profile : old.profile,
+          };
+        });
+      }
       qc.invalidateQueries({ queryKey: ["onboarding-state"] });
       qc.invalidateQueries({ queryKey: ["profile"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });
       qc.invalidateQueries({ queryKey: ["autofill-bundle"] });
+    },
+    onError: (err) => {
+      setSaveErr((err as Error)?.message || "Could not save preferences. Please try again.");
     },
   });
 
@@ -229,7 +256,7 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
                       type="number"
                       value={minSalary}
                       onChange={(e) => setMinSalary(e.target.value)}
-                      placeholder="150000"
+                      placeholder={currency === "INR" ? "1800000 (₹18 LPA)" : currency === "AED" ? "240000" : "150000"}
                       className="w-full px-3 py-2 text-xs font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
                     />
                   </div>
@@ -253,7 +280,7 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
                       type="number"
                       value={noticeDays}
                       onChange={(e) => setNoticeDays(e.target.value)}
-                      placeholder="30"
+                      placeholder={currency === "INR" ? "30 / 60" : "30"}
                       className="w-full px-3 py-2 text-xs font-mono bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
                     />
                   </div>
@@ -262,7 +289,7 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
                     <input
                       value={visaStatus}
                       onChange={(e) => setVisaStatus(e.target.value)}
-                      placeholder="US Citizen / Sponsorship"
+                      placeholder={currency === "INR" ? "Indian Citizen / Work Permit" : "Citizen / Work Permit"}
                       className="w-full px-3 py-2 text-xs bg-canvas border border-borderStrong rounded-xl text-inkPrimary"
                     />
                   </div>
@@ -270,6 +297,11 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
                 <Button type="submit" pill disabled={candSaveMut.isPending} className="w-full">
                   <Check className="w-4 h-4" /> Save &amp; Apply
                 </Button>
+                {saveErr && (
+                  <p role="alert" className="text-xs text-statusDanger text-center">
+                    {saveErr}
+                  </p>
+                )}
               </form>
             )}
 
@@ -327,6 +359,11 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
                 <Button type="submit" pill disabled={candSaveMut.isPending} className="w-full">
                   <Check className="w-4 h-4" /> Save &amp; Apply
                 </Button>
+                {saveErr && (
+                  <p role="alert" className="text-xs text-statusDanger text-center">
+                    {saveErr}
+                  </p>
+                )}
               </form>
             )}
 
@@ -387,6 +424,11 @@ export function JitSetupBanner({ moduleId }: { moduleId: JitModuleId }) {
                 <Button type="submit" pill disabled={candSaveMut.isPending} className="w-full">
                   <Check className="w-4 h-4" /> Save &amp; Apply
                 </Button>
+                {saveErr && (
+                  <p role="alert" className="text-xs text-statusDanger text-center">
+                    {saveErr}
+                  </p>
+                )}
               </form>
             )}
 

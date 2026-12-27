@@ -438,6 +438,7 @@ async def task_parse_resume_llm(
     user_id: str,
     raw_text: str,
     auto_apply: bool = False,
+    pdf_links: list[str] | None = None,
 ) -> dict:
     from app.ingestion.resume_parser import parse_resume_with_llm
     from app.models.auth import User
@@ -453,7 +454,7 @@ async def task_parse_resume_llm(
                     {"status": "failed", "stage": "Failed", "error": "User not found", "finished_at": time.time()},
                 )
                 return {"status": "failed", "error": "User not found"}
-            parsed = await parse_resume_with_llm(db, user=user, raw_text=raw_text)
+            parsed = await parse_resume_with_llm(db, user=user, raw_text=raw_text, pdf_links=pdf_links)
             if auto_apply:
                 from sqlalchemy import select as _sel
                 from app.ai.llm_router import generate_embeddings_batch
@@ -465,7 +466,7 @@ async def task_parse_resume_llm(
                     prof = CandidateProfile(user_id=user.id, contact_json={"full_name": user.full_name, "email": user.email})
                     db.add(prof)
                     await db.flush()
-                apply_parsed_resume_to_profile(prof, parsed, user)
+                apply_parsed_resume_to_profile(prof, parsed, user, replace_profile=True, sync_location=True)
                 vecs, _ = await generate_embeddings_batch(db, user.id, [_profile_to_text(prof)], allow_system_embed=True)
                 if vecs:
                     prof.profile_embedding = vecs[0]

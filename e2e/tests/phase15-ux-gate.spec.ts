@@ -60,7 +60,7 @@ test.describe("Phase 15 Gate B — UX Laws, Compact JobCard, 48px Targets & Clea
 
     // 2. Mobile Jobs (390x844) — @glean_ux compact card height <=148px & >=3 cards starting above fold
     await page.goto("/feed");
-    await expect(page.getByPlaceholder("Search role, skill, or company")).toBeVisible();
+    await expect(page.getByPlaceholder("Search roles or companies")).toBeVisible();
     const cards = page.getByTestId("job-card");
     await expect(cards.first()).toBeVisible();
     const count = await cards.count();

@@ -112,8 +112,11 @@ def apply_parsed_resume_to_profile(
     profile: CandidateProfile,
     parsed: dict[str, Any],
     user: User,
+    *,
+    replace_profile: bool = True,
+    sync_location: bool = True,
 ) -> dict[str, int]:
-    """Auto-merge non-empty parsed resume fields into CandidateProfile (preserving user values if parsed empty)."""
+    """Apply parsed resume fields to CandidateProfile; full overwrite on replace_profile=True & country sync on sync_location=True."""
     headline = str(parsed.get("headline") or "").strip()
     if headline:
         profile.headline = headline[:300]
@@ -152,6 +155,9 @@ def apply_parsed_resume_to_profile(
     if projects:
         profile.projects_json = projects[:10]
         flag_modified(profile, "projects_json")
+    elif replace_profile and int(parsed.get("raw_chars") or 0) >= 200 and "projects" in parsed:
+        profile.projects_json = []
+        flag_modified(profile, "projects_json")
 
     education = [ed for ed in (parsed.get("education") or []) if isinstance(ed, dict) and (ed.get("institution") or ed.get("degree"))]
     if education:
@@ -171,17 +177,40 @@ def apply_parsed_resume_to_profile(
     clinks_in = parsed.get("contact_links") or {}
     if not pref_locs and clinks_in.get("city"):
         pref_locs = [str(clinks_in["city"]).strip()]
-    if pref_locs and not (profile.target_locations or []):
-        profile.target_locations = pref_locs[:6]
+    if pref_locs:
+        if sync_location or not (profile.target_locations or []):
+            next_locs: list[str] = []
+            seen_l: set[str] = set()
+            for loc_item in pref_locs:
+                if loc_item.lower() not in seen_l:
+                    seen_l.add(loc_item.lower())
+                    next_locs.append(loc_item)
+            wants_remote = not (profile.work_modes or []) or any(str(w).lower() == "remote" for w in (profile.work_modes or []))
+            if wants_remote and "remote" not in seen_l:
+                next_locs.append("Remote")
+            profile.target_locations = next_locs[:6]
+            flag_modified(profile, "target_locations")
 
     if isinstance(clinks_in, dict) and any(str(v or "").strip() for v in clinks_in.values()):
+        from app.ingestion.resume_parser import _normalize_profile_url
+
         merged_links = dict(profile.contact_links_json or {})
         for k in ("phone", "city", "linkedin_url", "github_url", "portfolio_url"):
             val = str(clinks_in.get(k) or "").strip()
             if val:
+                if k in ("linkedin_url", "github_url", "portfolio_url"):
+                    val = _normalize_profile_url(val)
                 merged_links[k] = val
         profile.contact_links_json = merged_links
         flag_modified(profile, "contact_links_json")
+
+        # Auto-mark studio_proof JIT complete when phone + >=1 profile link are extracted from resume
+        if merged_links.get("phone") and any(merged_links.get(lk) for lk in ("linkedin_url", "github_url", "portfolio_url")):
+            jits = list(profile.completed_jit_modules or [])
+            if "studio_proof" not in jits:
+                jits.append("studio_proof")
+                profile.completed_jit_modules = jits
+                flag_modified(profile, "completed_jit_modules")
 
         cjson = dict(profile.contact_json or {"full_name": user.full_name, "email": user.email})
         cjson.setdefault("full_name", str(parsed.get("full_name") or user.full_name))

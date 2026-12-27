@@ -284,11 +284,14 @@ async def upload_profile_resume_file(
     file: UploadFile = File(...),
     async_mode: bool = Query(default=False),
     auto_apply: bool = Query(default=True),
+    replace_profile: bool = Query(default=True),
+    sync_location: bool = Query(default=True),
     user: User = Depends(require_candidate_scopes("profile:write")),
     db: AsyncSession = Depends(get_db),
 ):
     from app.ai.llm_router import generate_embeddings_batch
-    from app.ingestion.resume_parser import extract_resume_deterministic, extract_text_layout_aware, parse_resume_with_llm
+    from app.ingestion.discovery import set_user_discovery_status
+    from app.ingestion.resume_parser import extract_pdf_links, extract_resume_deterministic, extract_text_layout_aware, parse_resume_with_llm
     from app.ingestion.resume_vault import apply_parsed_resume_to_profile, save_uploaded_resume_file
 
     raw = await file.read(MAX_RESUME_UPLOAD_BYTES + 1)
@@ -317,13 +320,42 @@ async def upload_profile_resume_file(
         content_type=file.content_type,
         extracted_text=extracted_text,
     )
-    preview = extract_resume_deterministic(extracted_text, user.full_name, user.email)
-    counts = apply_parsed_resume_to_profile(profile, preview, user) if auto_apply else {}
+    pdf_links = extract_pdf_links(raw, file.filename or "resume.pdf")
+    preview = extract_resume_deterministic(extracted_text, user.full_name, user.email, pdf_links=pdf_links)
+    counts = (
+        apply_parsed_resume_to_profile(
+            profile,
+            preview,
+            user,
+            replace_profile=replace_profile,
+            sync_location=sync_location,
+        )
+        if auto_apply
+        else {}
+    )
     vecs, _ = await generate_embeddings_batch(db, user.id, [_profile_to_text(profile)], allow_system_embed=True)
     if vecs:
         profile.profile_embedding = vecs[0]
     await db.commit()
     await db.refresh(profile)
+
+    discovery_task_id: str | None = None
+    if auto_apply:
+        try:
+            from app.workers.tasks import enqueue_ai_task, set_ai_task_state
+
+            discovery_task_id = str(uuid4())
+            await set_ai_task_state(
+                discovery_task_id,
+                {"task_id": discovery_task_id, "user_id": str(user.id), "status": "queued", "stage": "Refreshing matches for your new resume…", "started_at": time.time()},
+            )
+            await set_user_discovery_status(
+                user.id,
+                {"task_id": discovery_task_id, "status": "queued", "stage": "Refreshing matches for your new resume…"},
+            )
+            await enqueue_ai_task("task_discover_for_user", discovery_task_id, str(user.id), True)
+        except Exception:
+            discovery_task_id = None
 
     if not async_mode:
         return {
@@ -331,6 +363,7 @@ async def upload_profile_resume_file(
             "uploaded_resume": uploaded_meta,
             "result": preview,
             "merged_counts": counts,
+            "discovery_task_id": discovery_task_id,
             "profile": ProfileOut.model_validate(profile).model_dump(mode="json"),
         }
 
@@ -348,7 +381,7 @@ async def upload_profile_resume_file(
             "uploaded_resume": uploaded_meta,
         },
     )
-    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000], auto_apply)
+    await enqueue_ai_task("task_parse_resume_llm", task_id, str(user.id), extracted_text[:8000], auto_apply, pdf_links)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         content={
